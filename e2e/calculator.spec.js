@@ -1,13 +1,16 @@
 import { test, expect, URL_PATH, CHART_JS } from "./fixtures.js";
 import {
-  coastTarget, findCoastAge, findFireAge, requiredMonthlyContribution,
+  coastTarget, findCoastAge, findFireAge, requiredMonthlyContribution, resolveReturn, DEFAULT_PORTFOLIO_ID,
 } from "../coastfire-calculator/calc.js";
-import { requiredBalance, requiredBalanceFn } from "../coastfire-calculator/retirement.js";
+import { requiredBalance, requiredBalanceFn, earlyAccessNeed } from "../coastfire-calculator/retirement.js";
 import { formatAge } from "../coastfire-calculator/format.js";
 
-const base = { age: 30, balance: 50_000, annualReturn: 0.07, retirementAge: 65 };
-// Default assumptions: $40k spending, 4% withdrawal, 10% tax, no benefit.
-const need = { spending: 40_000, taxRate: 0.1, swr: 0.04, benefit: 0, benefitAge: 67, annualReturn: 0.07 };
+// The default portfolio's real return (the S&P 500 preset).
+const RATE = resolveReturn(DEFAULT_PORTFOLIO_ID);
+const base = { age: 30, balance: 50_000, annualReturn: RATE, retirementAge: 65 };
+// Default assumptions: $40k spending, 4% withdrawal, 10% tax (before and after any benefit),
+// no benefit, and bridge years priced at a 2% real return.
+const need = { spending: 40_000, taxRate: 0.1, bridgeTaxRate: 0.1, swr: 0.04, benefit: 0, benefitAge: 67, annualReturn: RATE, bridgeReturn: 0.02 };
 const fire = Math.round(requiredBalance({ ...need, retireAge: 65 })); // 1,111,111
 const requiredAt = requiredBalanceFn(need, 65, fire);
 const money = (n) => `$${Math.round(n).toLocaleString("en-US")}`;
@@ -31,12 +34,12 @@ test("default load shows the model's results", async ({ page }) => {
   await expect(page.locator("#cardPrimary")).toContainText(ageText(fireAge));
   await expect(page.locator("#cardSecondary")).toContainText(ageText(coastAge));
   await expect(card(page, "cardFire")).toHaveText(money(fire));
-  await expect(card(page, "cardCoast")).toHaveText(money(coastTarget({ fire, annualReturn: 0.07, age: 30, retirementAge: 65 })));
+  await expect(card(page, "cardCoast")).toHaveText(money(coastTarget({ fire, annualReturn: RATE, age: 30, retirementAge: 65 })));
   // Pinned values for the default inputs.
   await expect(card(page, "cardFire")).toHaveText("$1,111,111");
-  await expect(card(page, "cardCoast")).toHaveText("$104,070");
-  await expect(page.locator("#cardPrimary")).toContainText(/61\s*years, 11 months/);
-  await expect(page.locator("#cardSecondary")).toContainText(/44\s*years/);
+  await expect(card(page, "cardCoast")).toHaveText("$111,113");
+  await expect(page.locator("#cardPrimary")).toContainText(/62\s*years, 7 months/);
+  await expect(page.locator("#cardSecondary")).toContainText(/47\s*years/);
 });
 
 test("target mode shows the contribution needed to retire at 55", async ({ page }) => {
@@ -45,7 +48,7 @@ test("target mode shows the contribution needed to retire at 55", async ({ page 
   const needed = requiredMonthlyContribution({ ...base, fire: requiredAt(55), retirementAge: 55 });
   await expect(page.locator("#cardPrimary .card-label")).toHaveText("Monthly contribution needed");
   await expect(card(page, "cardPrimary")).toContainText(money(needed));
-  await expect(card(page, "cardPrimary")).toContainText("$1,100");
+  await expect(card(page, "cardPrimary")).toContainText("$1,152");
   await expect(page.locator("#targetAge")).toBeVisible();
   await expect(page.locator("#contribution")).toBeHidden();
 });
@@ -154,7 +157,7 @@ test("the early-withdrawal penalty raises the FIRE number before 59½, and the R
 
   await page.locator("#earlyAccess").selectOption("rule55");
   await expect(card(page, "cardFire")).toHaveText(money(free));
-  await expect(card(page, "cardPrimary")).toContainText("$1,072");
+  await expect(card(page, "cardPrimary")).toContainText("$1,121");
   await expect(page.locator("#cardFire .card-sub")).not.toContainText("penalty");
   await expect(page.locator("#earlyNote")).toContainText("Using the Rule of 55");
 
@@ -177,6 +180,61 @@ test("a later traditional retirement age keeps the FIRE number free of the penal
   await expect(page.locator("#fire")).toHaveValue("1,111,111");
   await page.locator("#earlyAccess").selectOption("penalty");
   await expect(page.locator("#fire")).toHaveValue(Math.round(requiredBalance({ ...need, retireAge: 50 })).toLocaleString("en-US"));
+});
+
+test.describe("money you can reach before 59½", () => {
+  const need45 = { ...need, retireAge: 45, age: 30 };
+  // A $300,000 balance keeps a target age of 45 reachable within the contribution limit.
+  const target = async (page, age) => {
+    await page.locator("#balance").fill("300,000");
+    await page.locator('input[name="mode"][value="target"]').check();
+    await page.locator("#targetAge").fill(String(age));
+  };
+
+  test("shows what the years before 59½ need, and hides it from 59½ on", async ({ page }) => {
+    const note = page.locator("#earlyNeed");
+    await target(page, 45);
+    await expect(note).toContainText("Retiring at 45 years leaves 14 years 6 months until 59½.");
+    await expect(note).toContainText(money(earlyAccessNeed(need45).needed));
+    await expect(note).not.toHaveClass(/warn/);
+    await page.locator("#targetAge").fill("60");
+    await expect(note).toBeHidden();
+  });
+
+  test("compares accessible savings and warns about a shortfall before 55", async ({ page }) => {
+    const note = page.locator("#earlyNeed");
+    await target(page, 45);
+    await page.locator("#earlyAccessible").fill("20,000");
+    const e = earlyAccessNeed({ ...need45, accessible: 20_000 });
+    await expect(note).toContainText(`Your $20,000 of savings you can use before 59½ should grow to about ${money(e.accessibleAtRetirement)} by then, ${money(e.shortfall)} short.`);
+    await expect(note).toHaveClass(/warn/);
+    await page.locator("#earlyAccessible").fill("300,000");
+    await expect(note).toContainText("enough to cover it");
+    await expect(note).not.toHaveClass(/warn/);
+  });
+
+  test("doesn't warn in the Rule of 55 years", async ({ page }) => {
+    await target(page, 57);
+    await page.locator("#earlyAccessible").fill("1,000");
+    await expect(page.locator("#earlyNeed")).toContainText("short");
+    await expect(page.locator("#earlyNeed")).not.toHaveClass(/warn/);
+  });
+
+  test("savings you can reach before 59½ shrink the penalty in the FIRE number", async ({ page }) => {
+    await target(page, 45);
+    const sub = page.locator("#cardFire .card-sub");
+    await expect(sub).toContainText("for the early-withdrawal penalty");
+    const before = await card(page, "cardFire").textContent();
+    await page.locator("#earlyAccessible").fill("300,000");
+    await expect(sub).not.toContainText("penalty");
+    await expect(card(page, "cardFire")).not.toHaveText(before);
+  });
+
+  test("can't be more than the current balance", async ({ page }) => {
+    await page.locator("#earlyAccessible").fill("60,000"); // the default balance is $50,000
+    await expect(page.locator("#earlyAccessible")).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#error")).toContainText("can't be more than it");
+  });
 });
 
 test("custom portfolio reveals the custom return field", async ({ page }) => {
@@ -376,15 +434,15 @@ test.describe("IRA, HSA and employer contributions", () => {
     await page.locator("#salary").fill("120,000");
     await expect(page.locator("#employerHint")).toBeHidden();
     // 5% of $120,000 is the default $500/mo, so the default result.
-    await expect(page.locator("#cardPrimary")).toContainText(/61\s*years, 11 months/);
+    await expect(page.locator("#cardPrimary")).toContainText(/62\s*years, 7 months/);
     await expect(page.locator("#cardPrimary .card-sub")).toContainText("$0/mo plus $500/mo employer contribution");
   });
 
   test("target mode holds IRA/HSA and employer money fixed", async ({ page }) => {
     await page.locator('input[name="mode"][value="target"]').check();
-    await expect(card(page, "cardPrimary")).toContainText("$1,100");
+    await expect(card(page, "cardPrimary")).toContainText("$1,152");
     await page.locator("#otherContribution").fill("100");
-    await expect(card(page, "cardPrimary")).toContainText("$1,000");
+    await expect(card(page, "cardPrimary")).toContainText("$1,052");
     await expect(page.locator("#cardPrimary .card-sub")).toContainText("Plus your $100/mo IRA/HSA.");
     await page.locator("#salary").fill("120,000");
     await page.locator("#employerContribution").fill("100");
@@ -528,12 +586,12 @@ test.describe("coast path and sensitivity", () => {
   });
 
   test("sensitivity table shows ages at -1% / chosen / +1% in contribution mode", async ({ page }) => {
-    await expect(page.locator("#sensitivity thead th")).toHaveText(["1% lower (6%)", "As chosen (7%)", "1% higher (8%)"]);
+    await expect(page.locator("#sensitivity thead th")).toHaveText(["1% lower (5.8%)", "As chosen (6.8%)", "1% higher (7.8%)"]);
     const rows = page.locator("#sensitivity tbody tr");
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toContainText("Not by 65");
-    await expect(rows.nth(0)).toContainText(/44\s*years/);
-    await expect(rows.nth(1)).toContainText(/61\s*years|62\s*years/);
+    await expect(rows.nth(0)).toContainText(/47\s*years/);
+    await expect(rows.nth(1)).toContainText(/62\s*years, 7 months/);
   });
 
   test("sensitivity table shows the contribution needed in target mode", async ({ page }) => {
@@ -542,7 +600,7 @@ test.describe("coast path and sensitivity", () => {
     await expect(row).toHaveCount(1);
     await expect(row.locator("th")).toHaveText("Monthly contribution needed");
     await expect(row.locator("td")).toHaveCount(3);
-    await expect(row.locator("td").nth(1)).toContainText("$1,100/mo");
+    await expect(row.locator("td").nth(1)).toContainText("$1,152/mo");
   });
 });
 
@@ -602,7 +660,7 @@ test.describe("simulated ups and downs", () => {
     const rows = page.locator("#riskList > div");
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(0)).toContainText("Full retirement age");
-    await expect(rows.nth(1)).toContainText("Chance that stopping at 44 years");
+    await expect(rows.nth(1)).toContainText("Chance that stopping at 47 years");
     await expect(rows.nth(2)).toContainText("90% confidence");
     await expect(page.locator("#riskHint")).toContainText("1,000 simulated markets");
     await expect(page.locator("#cardRisk")).not.toHaveClass(/is-busy/);
@@ -887,13 +945,16 @@ test.describe("Social Security estimate", () => {
     await dialog.getByLabel("Typical yearly earnings").fill("60000");
     await expect(row(dialog, "Years of earnings")).toContainText("43");
     await expect(row(dialog, "Average monthly earnings")).toContainText("$5,000");
+    await expect(row(dialog, "full retirement age")).toContainText("today's formula");
     await expect(row(dialog, "full retirement age")).toContainText("$2,346");
-    await expect(row(dialog, "Monthly benefit").last()).toContainText("$2,345");
-    await expect(row(dialog, "Yearly benefit")).toContainText("$28,140");
+    // The default 1% real wage growth raises a 30-year-old's benefit for 32 years.
+    await expect(row(dialog, "Growth with real wages until 62 (32 years at 1%)")).toContainText("+37.5%");
+    await expect(row(dialog, "Monthly benefit").last()).toContainText("$3,225");
+    await expect(row(dialog, "Yearly benefit")).toContainText("$38,700");
     await dialog.getByRole("button", { name: "Use this benefit" }).click();
     await expect(dialog).toBeHidden();
-    await expect(page.locator("#benefit")).toHaveValue("28,140");
-    const withBenefit = { ...need, benefit: 28_140 };
+    await expect(page.locator("#benefit")).toHaveValue("38,700");
+    const withBenefit = { ...need, benefit: 38_700 };
     const expected = Math.round(requiredBalance({ ...withBenefit, retireAge: 65 }));
     await expect(page.locator("#fire")).toHaveValue(expected.toLocaleString("en-US"));
   });
@@ -904,7 +965,35 @@ test.describe("Social Security estimate", () => {
     const dialog = await open(page);
     await expect(row(dialog, "Years of earnings")).toContainText("25");
     await expect(dialog.locator("#ssNote")).toContainText("zeros");
-    await expect(row(dialog, "Yearly benefit")).not.toContainText("$28,140");
+    await expect(row(dialog, "Yearly benefit")).not.toContainText("$38,700");
+  });
+
+  test("0% wage growth uses today's formula as is", async ({ page }) => {
+    const dialog = await open(page);
+    await dialog.getByLabel("Typical yearly earnings").fill("60000");
+    await dialog.getByLabel("Real wage growth per year").fill("0");
+    await expect(row(dialog, "Growth with real wages")).toHaveCount(0);
+    await expect(row(dialog, "Yearly benefit")).toContainText("$28,140");
+  });
+
+  test("the trust-fund cut lowers the benefit to 77% and is shown", async ({ page }) => {
+    const dialog = await open(page);
+    await dialog.getByLabel("Typical yearly earnings").fill("60000");
+    await dialog.getByLabel("Plan for a cut if the trust fund runs out").check();
+    await expect(dialog.locator("#ssCutHint")).toContainText("run out in 2033");
+    await expect(row(dialog, "Monthly benefit as scheduled")).toContainText("$3,225");
+    await expect(row(dialog, "Cut if the trust fund runs out (to 77%)")).toContainText("-$742");
+    await expect(row(dialog, "Yearly benefit")).toContainText("$29,796");
+    await dialog.getByRole("button", { name: "Use this benefit" }).click();
+    await expect(page.locator("#benefit")).toHaveValue("29,796");
+  });
+
+  test("an older user gets less wage growth, none from 62", async ({ page }) => {
+    await page.locator("#age").fill("62");
+    await page.locator("#balance").fill("500,000");
+    const dialog = await open(page);
+    await dialog.getByLabel("Typical yearly earnings").fill("60000");
+    await expect(row(dialog, "Growth with real wages")).toHaveCount(0);
   });
 
   test("claiming age changes the amount; ages outside 62-70 explain themselves", async ({ page }) => {
@@ -930,15 +1019,21 @@ test.describe("Social Security estimate", () => {
     const dialog = await open(page);
     await dialog.getByLabel("Typical yearly earnings").fill("85000");
     await dialog.getByLabel("Age you started working").fill("25");
+    await dialog.getByLabel("Real wage growth per year").fill("0.5");
+    await dialog.getByLabel("Plan for a cut if the trust fund runs out").check();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(page.getByRole("button", { name: "Estimate Social Security" })).toBeFocused();
     await page.reload();
     await expect(page.locator("#ssEarnings")).toHaveValue("85,000");
     await expect(page.locator("#ssStartAge")).toHaveValue("25");
+    await expect(page.locator("#ssWageGrowth")).toHaveValue("0.5");
+    await expect(page.locator("#ssCut")).toBeChecked();
     await page.locator("#reset").click();
     await expect(page.locator("#ssEarnings")).toHaveValue("");
     await expect(page.locator("#ssStartAge")).toHaveValue("22");
+    await expect(page.locator("#ssWageGrowth")).toHaveValue("1");
+    await expect(page.locator("#ssCut")).not.toBeChecked();
   });
 });
 
@@ -982,5 +1077,114 @@ test.describe("explanations", () => {
     await page.locator("#returnModel").selectOption("montecarlo");
     await page.getByRole("button", { name: "About the simulated chances" }).click();
     await expect(tip(page, "tip-success")).toContainText("1,000 simulated markets");
+  });
+});
+
+test.describe("bridge years before the benefit", () => {
+  test("bridge fields appear only with a benefit", async ({ page }) => {
+    await expect(page.locator("#bridgeTaxRate")).toBeHidden();
+    await expect(page.locator("#bridgeReturn")).toBeHidden();
+    await expect(page.locator("#taxRateLabel")).toHaveText("Effective tax rate on withdrawals");
+    await page.locator("#benefit").fill("20,000");
+    await expect(page.locator("#bridgeTaxRate")).toBeVisible();
+    await expect(page.locator("#bridgeReturn")).toHaveValue("2");
+    await expect(page.locator("#taxRateLabel")).toHaveText("Effective tax rate once your benefit starts");
+  });
+
+  test("the bridge return and bridge tax rate change the FIRE number", async ({ page }) => {
+    await page.locator("#retirementAge").fill("45");
+    await page.locator("#benefit").fill("20,000");
+    const at = (overrides) => Math.round(requiredBalance({ ...need, benefit: 20_000, retireAge: 45, ...overrides })).toLocaleString("en-US");
+    await expect(page.locator("#fire")).toHaveValue(at({}));
+    await page.locator("#bridgeReturn").fill("7");
+    await expect(page.locator("#fire")).toHaveValue(at({ bridgeReturn: 0.07 }));
+    await page.locator("#bridgeReturn").fill("2");
+    await page.locator("#bridgeTaxRate").fill("20");
+    await expect(page.locator("#fire")).toHaveValue(at({ bridgeTaxRate: 0.2 }));
+  });
+
+  test("the tax estimate gives a rate for each phase and fills both", async ({ page }) => {
+    await page.locator("#retirementAge").fill("45");
+    await page.locator("#benefit").fill("20,000");
+    await expect(page.locator("#taxEstimateText")).toContainText("Estimated 2.7% once your benefit starts and 7.1% before it");
+    await page.getByRole("button", { name: "Use these estimates" }).click();
+    await expect(page.locator("#taxRate")).toHaveValue("2.7");
+    await expect(page.locator("#bridgeTaxRate")).toHaveValue("7.1");
+    await expect(page.getByRole("button", { name: "Use these estimates" })).toBeHidden();
+    await expect(page.locator("#fire")).toHaveValue(
+      Math.round(requiredBalance({ ...need, benefit: 20_000, retireAge: 45, taxRate: 0.027, bridgeTaxRate: 0.071 })).toLocaleString("en-US"));
+  });
+
+  test("Fine-tune shows a breakdown for each phase", async ({ page }) => {
+    await page.locator("#retirementAge").fill("45");
+    await page.locator("#benefit").fill("20,000");
+    await page.getByRole("button", { name: "Fine-tune" }).click();
+    const dialog = page.getByRole("dialog", { name: "Estimate your tax rate" });
+    await expect(dialog.getByRole("heading", { name: "Before your benefit starts" })).toBeVisible();
+    const bridgeRow = (label) => dialog.locator("#taxBridgeRows > div", { hasText: label });
+    await expect(bridgeRow("Standard deduction")).toContainText("$15,750");
+    await expect(bridgeRow("Effective rate")).toContainText("7.1%");
+    await expect(dialog.locator("#taxRows > div", { hasText: "Standard deduction" })).toContainText("(incl. age 65+)");
+    await dialog.getByRole("button", { name: "Use these rates" }).click();
+    await expect(page.locator("#bridgeTaxRate")).toHaveValue("7.1");
+  });
+
+  test("without a bridge, the modal shows one breakdown", async ({ page }) => {
+    await page.getByRole("button", { name: "Fine-tune" }).click();
+    await expect(page.locator("#taxBridgeRows")).toBeHidden();
+    await expect(page.getByRole("heading", { name: "Before your benefit starts" })).toBeHidden();
+  });
+
+  test("a link carries the bridge tax rate only when it differs from the tax rate", async ({ page }) => {
+    await page.locator("#taxRate").fill("15");
+    await expect.poll(() => page.url()).toContain("taxRate=15");
+    await page.locator("#benefit").fill("20,000");
+    await page.locator("#bridgeTaxRate").fill("15");
+    await expect.poll(() => page.url()).not.toContain("bridgeTaxRate");
+    await page.locator("#bridgeTaxRate").fill("8");
+    await expect.poll(() => page.url()).toContain("bridgeTaxRate=8");
+  });
+
+  test("an old link without a bridge tax rate uses its tax rate", async ({ page }) => {
+    await page.goto(`${URL_PATH}?taxRate=15&benefit=20000`);
+    await expect(page.locator("#bridgeTaxRate")).toHaveValue("15");
+  });
+
+  test("an old save re-derives a FIRE number that priced the bridge at the portfolio return", async ({ page }) => {
+    const oldNeed = { ...need, benefit: 20_000, retireAge: 45, taxRate: 0.15, bridgeTaxRate: 0.15, bridgeReturn: undefined };
+    const oldFire = Math.round(requiredBalance(oldNeed)).toLocaleString("en-US");
+    const save = (fire) => page.evaluate(([fire]) => localStorage.setItem("coastfire-calculator:v1",
+      JSON.stringify({ version: 1, values: { retirementAge: "45", benefit: "20,000", taxRate: "15", fire } })), [fire]);
+    await save(oldFire);
+    await page.reload();
+    await expect(page.locator("#bridgeTaxRate")).toHaveValue("15");
+    await expect(page.locator("#fire")).toHaveValue(Math.round(requiredBalance({ ...oldNeed, bridgeReturn: 0.02 })).toLocaleString("en-US"));
+    // A hand-typed FIRE number is kept.
+    await save("900,000");
+    await page.reload();
+    await expect(page.locator("#fire")).toHaveValue("900,000");
+  });
+});
+
+test.describe("withdrawal-rate guideline", () => {
+  test("says nothing extra for a 30-year retirement", async ({ page }) => {
+    await expect(page.locator("#swrHint")).toHaveText('4% is the classic "4% rule".');
+    await expect(page.locator("#useSwr")).toBeHidden();
+  });
+
+  test("suggests a lower rate for an early retirement and applies it", async ({ page }) => {
+    await page.locator("#retirementAge").fill("45");
+    await expect(page.locator("#swrHint")).toContainText("Retiring at 45 could mean 50 years of withdrawals (to age 95). For that long, about 3.5% is a common guideline.");
+    await page.getByRole("button", { name: "Use 3.5%" }).click();
+    await expect(page.locator("#swr")).toHaveValue("3.5");
+    await expect(page.locator("#useSwr")).toBeHidden();
+    await expect(page.locator("#swrHint")).toContainText("at or below the 3.5% guideline");
+    await expect(page.locator("#fire")).toHaveValue(Math.round(requiredBalance({ ...need, swr: 0.035, retireAge: 45 })).toLocaleString("en-US"));
+  });
+
+  test("follows the target age in target mode", async ({ page }) => {
+    await page.locator('input[name="mode"][value="target"]').check();
+    await page.locator("#targetAge").fill("40");
+    await expect(page.locator("#swrHint")).toContainText("Retiring at 40 could mean 55 years");
   });
 });

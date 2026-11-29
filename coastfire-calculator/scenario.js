@@ -10,9 +10,9 @@ import {
   findFireAge,
   simulate,
   monthlyRate,
-} from "./calc.js?v=c6dcd7d35c";
-import { requiredBalanceFn } from "./retirement.js?v=c6dcd7d35c";
-import { deferralLimit, firstAgeOverLimit, firstAgeOverAdditionsLimit, afterTaxRoom, annualTotals } from "./limits.js?v=c6dcd7d35c";
+} from "./calc.js?v=692e258af6";
+import { requiredBalanceFn } from "./retirement.js?v=692e258af6";
+import { deferralLimit, firstAgeOverLimit, firstAgeOverAdditionsLimit, afterTaxRoom, annualTotals } from "./limits.js?v=692e258af6";
 
 /** After-tax (Mega Backdoor Roth) contribution in the schedule's unit: 0 unless the option is on. */
 export function afterTaxAmountOf(i) {
@@ -72,7 +72,8 @@ export function rothShareAt({ balance, schedule, annualReturn, months }) {
 export function computeScenario(i) {
   const isTarget = i.mode === "target";
   const fire = i.fire;
-  const requiredAt = requiredBalanceFn(i, i.retirementAge, fire);
+  // Savings you can reach before 59½ spare that much of the early withdrawals the penalty.
+  const requiredAt = requiredBalanceFn({ ...i, accessible: i.earlyAccessible }, i.retirementAge, fire);
   const coastNow = coastTarget({ fire, annualReturn: i.annualReturn, age: i.age, retirementAge: i.retirementAge });
   const alreadyCoast = isCoastReached(i.balance, coastNow);
   const options = scheduleOptions(i);

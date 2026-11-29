@@ -10,23 +10,26 @@ import {
   chartEndAge,
   buildSeries,
   splitAge,
-} from "./calc.js?v=c6dcd7d35c";
+} from "./calc.js?v=692e258af6";
 import {
   requiredBalance,
   spendingFromRequired,
   benefitCoversSpending,
   earlyAccessGuidance,
+  earlyAccessNeed,
   earlyPenaltyCost,
   EARLY_ACCESS_AGE,
   EARLY_ACCESS_OPTIONS,
-} from "./retirement.js?v=c6dcd7d35c";
-import { IRS_LIMITS } from "./limits.js?v=c6dcd7d35c";
-import { computeScenario, sensitivity } from "./scenario.js?v=c6dcd7d35c";
-import { createRiskRunner, describeRisk, riskTitle } from "./risk.js?v=c6dcd7d35c";
-import { SS_YEAR, EARLIEST_AGE, LATEST_AGE, COUNTED_YEARS, MIN_YEARS, estimateBenefit } from "./socialsecurity.js?v=c6dcd7d35c";
-import { TAX_YEAR, FILING_STATUSES, estimateRate } from "./tax.js?v=c6dcd7d35c";
-import { parseAmount, groupDigits, formatWithCaret, deleteAcrossComma, formatAge, formatAgeParts, formatAgeOrNote, contributionLabel } from "./format.js?v=c6dcd7d35c";
-import { STORAGE_KEY, serializeState, parseSavedState, isDefaultState, savedKeys, encodeQuery, decodeQuery } from "./persist.js?v=c6dcd7d35c";
+  suggestedWithdrawalRate,
+  PLAN_TO_AGE,
+} from "./retirement.js?v=692e258af6";
+import { IRS_LIMITS } from "./limits.js?v=692e258af6";
+import { computeScenario, sensitivity } from "./scenario.js?v=692e258af6";
+import { createRiskRunner, describeRisk, riskTitle } from "./risk.js?v=692e258af6";
+import { SS_YEAR, EARLIEST_AGE, LATEST_AGE, COUNTED_YEARS, MIN_YEARS, TRUST_FUND, estimateBenefit } from "./socialsecurity.js?v=692e258af6";
+import { TAX_YEAR, FILING_STATUSES, estimateRates } from "./tax.js?v=692e258af6";
+import { parseAmount, groupDigits, formatWithCaret, deleteAcrossComma, formatAge, formatAgeParts, formatAgeOrNote, contributionLabel } from "./format.js?v=692e258af6";
+import { STORAGE_KEY, serializeState, parseSavedState, isDefaultState, savedKeys, encodeQuery, decodeQuery, followDefaults, fillFollowers } from "./persist.js?v=692e258af6";
 
 const $ = (id) => document.getElementById(id);
 const form = $("inputs");
@@ -75,7 +78,7 @@ for (const el of form.querySelectorAll("[data-amount]")) {
 // calculation uses; editing it directly back-fills spending. Everything that
 // changes the amount needed at the traditional retirement age re-derives it.
 const setAmount = (id, value) => { if (Number.isFinite(value)) $(id).value = groupDigits(String(Math.round(value))); };
-const FIRE_DRIVERS = ["spending", "swr", "taxRate", "benefit", "benefitAge", "earlyAccess", "retirementAge", "portfolio", "returnModel", "customReturn", "customVolatility"];
+const FIRE_DRIVERS = ["spending", "swr", "taxRate", "bridgeTaxRate", "bridgeReturn", "benefit", "benefitAge", "earlyAccess", "earlyAccessible", "age", "retirementAge", "portfolio", "returnModel", "customReturn", "customVolatility"];
 for (const id of FIRE_DRIVERS) {
   $(id).addEventListener("input", syncFire);
   $(id).addEventListener("change", syncFire);
@@ -131,8 +134,8 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { ch
 // ---------- Saved values ----------
 
 // Form fields remembered in localStorage, by name.
-const FIELDS = ["mode", "age", "balance", "contribution", "targetAge", "retirementAge", "salary", "contributionUnit", "matchRate", "matchCap", "raise", "spending", "swr", "taxRate", "benefit", "benefitAge", "fire", "portfolio", "returnModel", "customReturn", "customVolatility", "filingStatus", "stateTax", "rothShare", "ssEarnings", "ssStartAge", "megaBackdoor", "megaContribution", "otherContribution", "employerContribution", "earlyAccess"];
-const ALLOWED = { mode: ["contribution", "target"], contributionUnit: ["usd", "pct"], megaBackdoor: ["off", "on"], returnModel: ["fixed", "montecarlo", "historical"], earlyAccess: EARLY_ACCESS_OPTIONS.map((o) => o.id), filingStatus: FILING_STATUSES.map((s) => s.id), portfolio: [...PORTFOLIOS.map((p) => p.id), "custom"] };
+const FIELDS = ["mode", "age", "balance", "contribution", "targetAge", "retirementAge", "salary", "contributionUnit", "matchRate", "matchCap", "raise", "spending", "swr", "taxRate", "bridgeTaxRate", "bridgeReturn", "benefit", "benefitAge", "earlyAccess", "earlyAccessible", "fire", "portfolio", "returnModel", "customReturn", "customVolatility", "filingStatus", "stateTax", "rothShare", "ssEarnings", "ssStartAge", "ssWageGrowth", "ssCut", "megaBackdoor", "megaContribution", "otherContribution", "employerContribution"];
+const ALLOWED = { mode: ["contribution", "target"], contributionUnit: ["usd", "pct"], megaBackdoor: ["off", "on"], ssCut: ["off", "on"], returnModel: ["fixed", "montecarlo", "historical"], earlyAccess: EARLY_ACCESS_OPTIONS.map((o) => o.id), filingStatus: FILING_STATUSES.map((s) => s.id), portfolio: [...PORTFOLIOS.map((p) => p.id), "custom"] };
 
 // Checkboxes are saved as "on" / "off".
 const isCheckbox = (name) => form.elements[name].type === "checkbox";
@@ -146,6 +149,8 @@ function defaultValueOf(name) {
 }
 
 const DEFAULTS = Object.freeze(Object.fromEntries(FIELDS.map((n) => [n, defaultValueOf(n)])));
+// The bridge-years tax rate defaults to the main tax rate in saves and links that don't give it.
+const FOLLOWS = Object.freeze({ bridgeTaxRate: "taxRate" });
 
 // How each field's text is validated in a shared link.
 const KINDS = Object.fromEntries([
@@ -175,13 +180,13 @@ let urlTimer = null;
 function scheduleUrlSync(values) {
   clearTimeout(urlTimer);
   urlTimer = setTimeout(() => {
-    try { history.replaceState(null, "", location.pathname + encodeQuery(values, DEFAULTS, KINDS) + location.hash); } catch { /* ignore */ }
+    try { history.replaceState(null, "", location.pathname + encodeQuery(values, followDefaults(DEFAULTS, values, FOLLOWS), KINDS) + location.hash); } catch { /* ignore */ }
   }, 300);
 }
 
 function shareUrl(values) {
   const url = new URL(location.href);
-  url.search = encodeQuery(values, DEFAULTS, KINDS);
+  url.search = encodeQuery(values, followDefaults(DEFAULTS, values, FOLLOWS), KINDS);
   url.hash = "";
   return url.href;
 }
@@ -229,12 +234,16 @@ function needAt(retireAge) {
   return {
     spending: num("spending"),
     taxRate: num("taxRate") / 100,
+    bridgeTaxRate: num("bridgeTaxRate") / 100,
     swr: num("swr") / 100,
     benefit: numOr0("benefit"),
     benefitAge: num("benefitAge"),
-    earlyAccess: $("earlyAccess").value,
     retireAge,
     annualReturn: resolveReturn($("portfolio").value, num("customReturn") / 100),
+    bridgeReturn: num("bridgeReturn") / 100,
+    earlyAccess: $("earlyAccess").value,
+    age: num("age"),
+    accessible: numOr0("earlyAccessible"),
   };
 }
 
@@ -279,10 +288,13 @@ function readInputs() {
     spending: num("spending"),
     swr: num("swr") / 100,
     taxRate: num("taxRate") / 100,
+    bridgeTaxRate: num("bridgeTaxRate") / 100,
+    bridgeReturn: num("bridgeReturn") / 100,
     benefit: numOr0("benefit"),
     benefitAge: num("benefitAge"),
-    earlyAccess: $("earlyAccess").value,
     fire: num("fire"),
+    earlyAccessible: numOr0("earlyAccessible"),
+    earlyAccess: $("earlyAccess").value,
     portfolio,
     annualReturn: resolveReturn(portfolio, num("customReturn") / 100),
     returnModel: $("returnModel").value,
@@ -320,13 +332,18 @@ function validate(i) {
   check("spending", Number.isFinite(i.spending) && i.spending > 0, "Enter your expected annual spending in retirement.");
   check("swr", Number.isFinite(i.swr) && i.swr > 0, "Enter a withdrawal rate above 0%.");
   check("taxRate", Number.isFinite(i.taxRate) && i.taxRate >= 0 && i.taxRate < 1, "Enter a tax rate from 0% to 60%.");
+  check("bridgeTaxRate", Number.isFinite(i.bridgeTaxRate) && i.bridgeTaxRate >= 0 && i.bridgeTaxRate < 1, "Enter a tax rate before your benefit starts from 0% to 60%.");
+  check("bridgeReturn", Number.isFinite(i.bridgeReturn) && i.bridgeReturn >= -0.05 && i.bridgeReturn <= 0.2, "Enter a bridge return from -5% to 20%.");
   check("stateTax", Number.isFinite(num("stateTax")) && num("stateTax") >= 0 && num("stateTax") <= 20, "Enter a state tax rate from 0% to 20%.");
   check("rothShare", Number.isFinite(num("rothShare")) && num("rothShare") >= 0 && num("rothShare") <= 100, "Enter a tax-free share from 0% to 100%.");
   check("benefit", Number.isFinite(i.benefit) && i.benefit >= 0, "Enter a benefit of $0 or more per year.");
+  check("ssWageGrowth", Number.isFinite(num("ssWageGrowth")) && num("ssWageGrowth") >= -2 && num("ssWageGrowth") <= 3, "Enter a real wage growth from -2% to 3%.");
   check("benefitAge", Number.isFinite(i.benefitAge) && i.benefitAge >= 50 && i.benefitAge <= DEFAULT_MAX_AGE, "Benefit start age must be between 50 and 100.");
   const covered = benefitCoversSpending({ spending: i.spending, benefit: i.benefit, benefitAge: i.benefitAge, retireAge: i.retirementAge });
   setFireLock(covered, i.benefitAge);
   check("fire", Number.isFinite(i.fire) && (covered ? i.fire >= 0 : i.fire > 0), "Enter a FIRE number above $0.");
+  check("earlyAccessible", i.earlyAccessible >= 0 && (!(i.balance >= 0) || i.earlyAccessible <= i.balance),
+    "Savings you can use before 59½ are part of your current balance, so they can't be more than it.");
   check("customReturn", i.portfolio !== "custom" || (Number.isFinite(num("customReturn")) && num("customReturn") > -100),
     "Enter a custom annual return.");
   check("customVolatility", i.portfolio !== "custom" || (num("customVolatility") >= 0 && num("customVolatility") <= 60),
@@ -362,17 +379,19 @@ const STATUS_LABEL = Object.fromEntries(FILING_STATUSES.map((s) => [s.id, s.labe
 const ratePercent = (rate) => `${(rate * 100).toFixed(1)}%`;
 let taxEstimate = null;
 
-/** The estimated rate for the current retirement inputs, or null while they're incomplete. */
+/** The estimated rates for the current retirement inputs, or null while they're incomplete. */
 function currentTaxEstimate(i) {
   const stateRate = num("stateTax") / 100;
   const taxFreeShare = num("rothShare") / 100;
   if (!(i.spending > 0) || !Number.isFinite(i.benefit) || !(stateRate >= 0 && stateRate <= 0.2) || !(taxFreeShare >= 0 && taxFreeShare <= 1)) return null;
-  // The long stretch of retirement is after the benefit starts, so estimate that year; 65+ deduction applies by then.
-  const age = i.benefit > 0 ? Math.max(i.retirementAge, i.benefitAge) : i.retirementAge;
-  const over65 = age >= 65;
   const status = $("filingStatus").value;
-  return { ...estimateRate({ spending: i.spending, benefit: i.benefit, status, over65, stateRate, taxFreeShare }), status, over65, stateRate, taxFreeShare };
+  return {
+    ...estimateRates({ spending: i.spending, benefit: i.benefit, benefitAge: i.benefitAge, retireAge: i.retirementAge, status, stateRate, taxFreeShare }),
+    status, stateRate, taxFreeShare,
+  };
 }
+
+const sameRate = (rate, id) => Math.abs(rate * 100 - num(id)) < 0.05;
 
 function renderTax(i) {
   taxEstimate = currentTaxEstimate(i);
@@ -384,34 +403,26 @@ function renderTax(i) {
     use.hidden = true;
     apply.disabled = true;
     $("taxRows").replaceChildren();
+    $("taxBridgeRows").replaceChildren();
     return;
   }
-  const { rate, status, stateRate } = taxEstimate;
-  const matches = Math.abs(rate * 100 - num("taxRate")) < 0.05;
+  const { rate, bridgeRate, hasBridge, status, stateRate } = taxEstimate;
+  const matches = sameRate(rate, "taxRate") && (!hasBridge || sameRate(bridgeRate, "bridgeTaxRate"));
   const where = stateRate > 0 ? ` plus ${(stateRate * 100).toFixed(1).replace(/\.0$/, "")}% state tax` : "";
-  text.textContent = `Estimated ${ratePercent(rate)} for ${STATUS_LABEL[status].toLowerCase()}${where}, from your spending and ${TAX_YEAR} federal rules.`;
+  const rates = hasBridge
+    ? `${ratePercent(rate)} once your benefit starts and ${ratePercent(bridgeRate)} before it`
+    : ratePercent(rate);
+  text.textContent = `Estimated ${rates} for ${STATUS_LABEL[status].toLowerCase()}${where}, from your spending and ${TAX_YEAR} federal rules.`;
   use.hidden = matches;
-  use.textContent = `Use ${ratePercent(rate)}`;
+  use.textContent = hasBridge ? "Use these estimates" : `Use ${ratePercent(rate)}`;
   apply.disabled = matches;
-  apply.title = matches ? "This rate is already applied" : "";
+  apply.textContent = hasBridge ? "Use these rates" : "Use this rate";
+  apply.title = matches ? (hasBridge ? "These rates are already applied" : "This rate is already applied") : "";
   if ($("taxDialog").open) fillTaxRows(i);
 }
 
-function fillTaxRows(i) {
-  const { breakdown: b, rate, over65, taxFreeShare } = taxEstimate;
-  const rows = [
-    ["Spending you want after tax", money.format(i.spending)],
-    ...(i.benefit > 0 ? [["Social Security / pension", money.format(i.benefit)]] : []),
-    ["Withdrawal needed", money.format(b.withdrawal)],
-    ...(taxFreeShare > 0 ? [["Taxable part of withdrawal", money.format(b.taxableWithdrawal)]] : []),
-    ...(i.benefit > 0 ? [["Taxable Social Security", money.format(b.taxableBenefit)]] : []),
-    [`Standard deduction${over65 ? " (incl. age 65+)" : ""}`, money.format(b.deduction)],
-    ["Taxable income", money.format(b.taxableIncome)],
-    ["Federal tax", money.format(b.federal)],
-    ...(b.state > 0 ? [["State tax", money.format(b.state)]] : []),
-    ["Effective rate on withdrawals", ratePercent(rate)],
-  ];
-  $("taxRows").replaceChildren(...rows.map(([label, value], k) => {
+function fillRows(dl, rows) {
+  dl.replaceChildren(...rows.map(([label, value], k) => {
     const row = document.createElement("div");
     if (k === rows.length - 1) row.className = "total";
     const dt = document.createElement("dt");
@@ -421,7 +432,37 @@ function fillTaxRows(i) {
     row.append(dt, dd);
     return row;
   }));
-  $("taxModalIntro").textContent = `${TAX_YEAR} federal brackets and standard deduction, applied to the year after your benefit starts. Everything here is an estimate, not tax advice.`;
+}
+
+/** Breakdown rows for one phase's estimateRate result; `benefit` is that phase's benefit. */
+function phaseRows(i, phase, benefit) {
+  const { breakdown: b, rate } = phase;
+  const { taxFreeShare } = taxEstimate;
+  return [
+    ["Spending you want after tax", money.format(i.spending)],
+    ...(benefit > 0 ? [["Social Security / pension", money.format(benefit)]] : []),
+    ["Withdrawal needed", money.format(b.withdrawal)],
+    ...(taxFreeShare > 0 ? [["Taxable part of withdrawal", money.format(b.taxableWithdrawal)]] : []),
+    ...(benefit > 0 ? [["Taxable Social Security", money.format(b.taxableBenefit)]] : []),
+    [`Standard deduction${phase.over65 ? " (incl. age 65+)" : ""}`, money.format(b.deduction)],
+    ["Taxable income", money.format(b.taxableIncome)],
+    ["Federal tax", money.format(b.federal)],
+    ...(b.state > 0 ? [["State tax", money.format(b.state)]] : []),
+    ["Effective rate on withdrawals", ratePercent(rate)],
+  ];
+}
+
+function fillTaxRows(i) {
+  const { post, bridge, hasBridge } = taxEstimate;
+  fillRows($("taxRows"), phaseRows(i, post, i.benefit));
+  $("taxPostHeading").hidden = !hasBridge;
+  $("taxBridgeHeading").hidden = !hasBridge;
+  $("taxBridgeRows").hidden = !hasBridge;
+  if (hasBridge) fillRows($("taxBridgeRows"), phaseRows(i, bridge, 0));
+  else $("taxBridgeRows").replaceChildren();
+  $("taxModalIntro").textContent = hasBridge
+    ? `${TAX_YEAR} federal brackets and standard deduction, applied to a year after your benefit starts and to a year before it. Everything here is an estimate, not tax advice.`
+    : `${TAX_YEAR} federal brackets and standard deduction, applied to the year ${i.benefit > 0 ? "after your benefit starts" : "you retire"}. Everything here is an estimate, not tax advice.`;
   $("taxModalNote").textContent = i.benefit > 0
     ? "Your benefit is treated as Social Security, so part of it can be taxable. A pension would be fully taxable."
     : "";
@@ -429,9 +470,11 @@ function fillTaxRows(i) {
 
 function applyTaxEstimate() {
   if (!taxEstimate) return;
-  const field = $("taxRate");
-  field.value = String(Math.round(taxEstimate.rate * 1000) / 10);
-  field.dispatchEvent(new Event("input", { bubbles: true }));
+  const setRate = (id, rate) => { $(id).value = String(Math.round(rate * 1000) / 10); };
+  setRate("taxRate", taxEstimate.rate);
+  // With no bridge the second rate follows the first, ready for when a benefit is added.
+  setRate("bridgeTaxRate", taxEstimate.bridgeRate);
+  $("taxRate").dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 $("useTaxEstimate").addEventListener("click", applyTaxEstimate);
@@ -449,16 +492,65 @@ function wireDialog(dialogId, openId, closeIds, onOpen) {
 wireDialog("taxDialog", "openTaxModal", ["closeTax", "closeTaxX"], () => fillTaxRows(readInputs()));
 $("applyTax").addEventListener("click", () => { applyTaxEstimate(); $("taxDialog").close(); });
 
+// ---------- Bridge years and withdrawal rate ----------
+
+const TAX_LABEL = $("taxRateLabel").textContent;
+const SWR_HINT = $("swrHint").textContent;
+
+/** The bridge-year fields matter only with a benefit (retiring before it starts). */
+function renderBridgeFields(i) {
+  const withBenefit = i.benefit > 0;
+  $("bridgeTaxField").hidden = !withBenefit;
+  $("bridgeReturnField").hidden = !withBenefit;
+  $("taxRateLabel").textContent = withBenefit ? "Effective tax rate once your benefit starts" : TAX_LABEL;
+}
+
+let swrSuggestion = NaN;
+
+/** Suggest a lower withdrawal rate for retirements longer than 30 years. */
+function renderSwr(i) {
+  const retireAge = i.mode === "target" ? i.targetAge : i.retirementAge;
+  swrSuggestion = suggestedWithdrawalRate(retireAge);
+  const years = Math.round(PLAN_TO_AGE - retireAge);
+  const hint = $("swrHint");
+  const use = $("useSwr");
+  if (!Number.isFinite(swrSuggestion) || years <= 30) {
+    hint.textContent = SWR_HINT;
+    use.hidden = true;
+    return;
+  }
+  const higher = i.swr > swrSuggestion + 0.0005;
+  const guideline = `about ${pct.format(swrSuggestion)} is a common guideline`;
+  hint.textContent = `Retiring at ${retireAge} could mean ${years} years of withdrawals (to age ${PLAN_TO_AGE}). ` +
+    (higher ? `For that long, ${guideline}.` : `You're at or below the ${pct.format(swrSuggestion)} guideline for that long.`);
+  use.hidden = !higher;
+  use.textContent = `Use ${pct.format(swrSuggestion)}`;
+}
+
+$("useSwr").addEventListener("click", () => {
+  if (!Number.isFinite(swrSuggestion)) return;
+  $("swr").value = String(Math.round(swrSuggestion * 1000) / 10);
+  $("swr").dispatchEvent(new Event("input", { bubbles: true }));
+});
+
 // ---------- Social Security estimate ----------
 
 let ssEstimate = null;
+const pctOne = (value) => `${amountFormat.format(value)}%`;
+const signedPercent = (x) => `${x >= 0 ? "+" : "\u2212"}${(Math.abs(x) * 100).toFixed(1)}%`;
 
 function renderSs(i) {
   const dialog = $("ssDialog");
   const earnings = Number.isFinite(num("ssEarnings")) && num("ssEarnings") > 0 ? num("ssEarnings") : num("salary");
-  ssEstimate = estimateBenefit({ annualEarnings: earnings, startAge: num("ssStartAge"), retirementAge: i.retirementAge, claimAge: i.benefitAge });
+  const wageGrowth = num("ssWageGrowth") / 100;
+  const cut = $("ssCut").checked;
+  ssEstimate = estimateBenefit({
+    annualEarnings: earnings, startAge: num("ssStartAge"), retirementAge: i.retirementAge, claimAge: i.benefitAge,
+    currentAge: i.age, realWageGrowth: Number.isFinite(wageGrowth) ? wageGrowth : 0, payableShare: cut ? TRUST_FUND.payableShare : 1,
+  });
   if (!dialog.open) return;
   $("applySs").disabled = !ssEstimate || !ssEstimate.eligible;
+  $("ssCutHint").textContent = `The trust fund that pays retirement benefits is projected to run out in ${TRUST_FUND.depletionYear}; after that, taxes coming in would pay about ${Math.round(TRUST_FUND.payableShare * 100)}% of benefits unless Congress acts. This applies that share to your whole benefit.`;
   $("ssIntro").textContent = `${SS_YEAR} Social Security formula for your own retirement benefit, in today's dollars. An estimate, not your actual record.`;
   const rows = [];
   let note = "";
@@ -472,8 +564,14 @@ function renderSs(i) {
       [`Years of earnings (up to ${COUNTED_YEARS} count)`, String(e.years)],
       ["Yearly earnings counted", money.format(e.countedEarnings)],
       ["Average monthly earnings", money.format(e.aime)],
-      ["Monthly benefit at full retirement age (67)", money.format(e.pia)],
+      [`Monthly benefit at full retirement age (67)${e.wageFactor !== 1 ? ", today's formula" : ""}`, money.format(e.todayPia)],
+      ...(e.wageFactor !== 1
+        ? [[`Growth with real wages until 62 (${Math.round(Math.max(0, EARLIEST_AGE - i.age))} years at ${pctOne(num("ssWageGrowth"))})`, signedPercent(e.wageFactor - 1)]]
+        : []),
       [`Adjustment for claiming at ${i.benefitAge}`, `${(e.factor * 100).toFixed(1)}%`],
+      ...(e.payableShare < 1
+        ? [["Monthly benefit as scheduled", money.format(e.fullMonthly)], [`Cut if the trust fund runs out (to ${Math.round(e.payableShare * 100)}%)`, money.format(e.monthly - e.fullMonthly)]]
+        : []),
       ["Monthly benefit", money.format(e.monthly)],
       ["Yearly benefit", money.format(e.annual)],
     );
@@ -491,7 +589,7 @@ function renderSs(i) {
     row.append(dt, dd);
     return row;
   }));
-  $("ssNote").textContent = note + (note ? " " : "") + "Assumes steady earnings and a birth year of 1960 or later. Your statement at ssa.gov/myaccount is more accurate.";
+  $("ssNote").textContent = note + (note ? " " : "") + "Assumes your earnings keep pace with average wages and a birth year of 1960 or later. Your statement at ssa.gov/myaccount is more accurate.";
 }
 
 wireDialog("ssDialog", "openSsModal", ["closeSs", "closeSsX"], () => renderSs(readInputs()));
@@ -518,6 +616,8 @@ function update() {
   const i = readInputs();
   renderTax(i);
   renderSs(i);
+  renderBridgeFields(i);
+  renderSwr(i);
   const isTarget = i.mode === "target";
 
   document.querySelectorAll("[data-mode]").forEach((el) => { el.hidden = el.dataset.mode !== i.mode; });
@@ -640,6 +740,7 @@ function update() {
   const guidance = earlyAccessGuidance(earlyAge, i.earlyAccess);
   $("earlyNote").hidden = guidance === "none";
   $("earlyNote").textContent = guidance === "none" ? "" : earlyNote(guidance, i.earlyAccess, earlyAge, penaltyPart(i, earlyAge, requiredAt(earlyAge)));
+  renderEarlyNeed(i, earlyAge, guidance);
   setCard("cardCoast", {
     value: money.format(coastNow),
     good: alreadyCoast,
@@ -663,9 +764,35 @@ function update() {
   else cancelRisk();
 }
 
+/**
+ * How much the years from retirement to 59½ need in money you can reach without the
+ * 10% penalty, and whether the accessible savings entered cover it. Doesn't change the FIRE number.
+ */
+function renderEarlyNeed(i, retireAge, guidance) {
+  const el = $("earlyNeed");
+  if (guidance === "none" || !Number.isFinite(retireAge)) { el.hidden = true; return; }
+  const e = earlyAccessNeed({ ...i, retireAge, accessible: i.earlyAccessible });
+  // Nothing to bridge when a Rule of 55 that applies, or another penalty-free route, is chosen.
+  if (!(e.months > 0)) { el.hidden = true; return; }
+  const { years: y, months: m } = splitAge(e.months / 12);
+  const span = `${y} year${y === 1 ? "" : "s"}${m ? ` ${m} month${m === 1 ? "" : "s"}` : ""}`;
+  const retireText = formatAge(retireAge);
+  const unlock = String(EARLY_ACCESS_AGE).replace(".5", "½");
+  const until = e.months < Math.round((EARLY_ACCESS_AGE - retireAge) * 12) ? "the Rule of 55 applies" : unlock;
+  let text = `Retiring at ${retireText} leaves ${span} until ${until}. Your withdrawals over that time come to about ${money.format(e.needed)} ` +
+    `(valued at retirement, in today's dollars). Taken from a 401(k), 403(b) or IRA, they'd owe the 10% penalty, which your FIRE number counts on the part your savings below don't cover.`;
+  if (i.earlyAccessible > 0) {
+    text += ` Your ${money.format(i.earlyAccessible)} of savings you can use before ${unlock} should grow to about ${money.format(e.accessibleAtRetirement)} by then` +
+      (e.shortfall > 0 ? `, ${money.format(e.shortfall)} short.` : ", enough to cover it.");
+  }
+  el.textContent = text;
+  el.classList.toggle("warn", retireAge < 55 && i.earlyAccessible > 0 && e.shortfall > 0);
+  el.hidden = false;
+}
+
 /** Dollars of the balance needed to retire at `retireAge` that go to the early-withdrawal penalty. */
 function penaltyPart(i, retireAge, needed) {
-  const need = { ...i, retireAge };
+  const need = { ...i, retireAge, accessible: i.earlyAccessible };
   const cost = earlyPenaltyCost(need);
   if (!(cost > 0)) return 0;
   const total = requiredBalance(need);
@@ -752,7 +879,7 @@ function getWorker(id, inputs) {
   if (workerFailed) return null;
   if (riskWorker) return riskWorker;
   try {
-    riskWorker = new Worker(new URL("./mc-worker.js?v=c6dcd7d35c", import.meta.url), { type: "module" });
+    riskWorker = new Worker(new URL("./mc-worker.js?v=692e258af6", import.meta.url), { type: "module" });
     riskWorker.onmessage = (event) => applyRisk(event.data.id, event.data.risk, chartContext?.inputs);
     riskWorker.onerror = () => {
       workerFailed = true;
@@ -947,16 +1074,32 @@ function fillSensitivity(i, rows) {
 // ---------- Start ----------
 
 // A link with parameters defines the whole scenario; otherwise use saved inputs, then defaults.
+/**
+ * Saves and links from before the bridge return existed hold a FIRE number that
+ * priced the bridge years at the portfolio return. When `fire` is exactly that
+ * old figure (so it wasn't typed by hand), re-derive it.
+ */
+function refreshOldFire(presentKeys) {
+  if (presentKeys.includes("bridgeReturn")) return;
+  const need = needAt(num("retirementAge"));
+  const old = requiredBalance({ ...need, bridgeReturn: undefined });
+  if (Number.isFinite(old) && Math.abs(Math.round(old) - num("fire")) <= 1) syncFire();
+}
+
+const linkKeys = [...new URLSearchParams(location.search).keys()];
 const fromLink = decodeQuery(location.search, DEFAULTS, ALLOWED, KINDS);
 if (fromLink) {
   persist = false;
-  applyFormValues(fromLink);
-  if (!new URLSearchParams(location.search).has("fire")) syncFire();
+  applyFormValues(fillFollowers(fromLink, linkKeys, FOLLOWS));
+  if (!linkKeys.includes("fire")) syncFire();
+  else refreshOldFire(linkKeys);
 } else {
   const saved = loadSaved();
-  applyFormValues(parseSavedState(saved, DEFAULTS, ALLOWED));
+  const keys = savedKeys(saved);
+  applyFormValues(fillFollowers(parseSavedState(saved, DEFAULTS, ALLOWED), keys, FOLLOWS));
   // Data saved before taxes/benefits existed holds a FIRE number that ignores them; re-derive it.
-  if (saved !== null && !savedKeys(saved).includes("taxRate")) syncFire();
+  if (saved !== null && !keys.includes("taxRate")) syncFire();
+  else if (saved !== null) refreshOldFire(keys);
 }
 if (window.Chart) update();
 else window.addEventListener("load", update, { once: true });

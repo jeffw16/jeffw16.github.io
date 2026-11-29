@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CoastFIRE Calculator</title>
   <meta name="description" content="Find out when you can stop contributing to your retirement accounts (401(k), 403(b), 457(b), TSP, IRA, HSA) and coast to retirement, or how much you need to contribute to retire at a given age.">
-  <link rel="stylesheet" href="style.css?v=c6dcd7d35c">
+  <link rel="stylesheet" href="style.css?v=692e258af6">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js" integrity="sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG" crossorigin="anonymous" defer></script>
-  <script type="module" src="app.js?v=c6dcd7d35c"></script>
+  <script type="module" src="app.js?v=692e258af6"></script>
 </head>
 <body>
   <main class="page">
@@ -168,11 +168,14 @@
             <div class="affix" data-suffix="%">
               <input id="swr" name="swr" type="number" inputmode="decimal" min="0.5" max="10" step="0.1" value="4">
             </div>
-            <p class="hint">4% is the classic "4% rule".</p>
+            <p class="hint" id="swrHint" aria-live="polite">4% is the classic "4% rule".</p>
+            <div class="tax-actions">
+              <button type="button" class="link-btn" id="useSwr" hidden>Use the guideline</button>
+            </div>
           </div>
 
           <div class="field">
-            <div class="label-row"><label for="taxRate">Effective tax rate on withdrawals</label><button type="button" class="info" popovertarget="tip-tax" aria-label="About the tax rate">i</button></div>
+            <div class="label-row"><label for="taxRate" id="taxRateLabel">Effective tax rate on withdrawals</label><button type="button" class="info" popovertarget="tip-tax" aria-label="About the tax rate">i</button></div>
             <div class="affix" data-suffix="%">
               <input id="taxRate" name="taxRate" type="number" inputmode="decimal" min="0" max="60" step="0.1" value="10">
             </div>
@@ -200,15 +203,39 @@
             <input id="benefitAge" name="benefitAge" type="number" inputmode="numeric" min="50" max="100" step="1" value="67">
           </div>
 
+          <div class="field" id="bridgeTaxField" hidden>
+            <label for="bridgeTaxRate">Tax rate before your benefit starts</label>
+            <div class="affix" data-suffix="%">
+              <input id="bridgeTaxRate" name="bridgeTaxRate" type="number" inputmode="decimal" min="0" max="60" step="0.1" value="10">
+            </div>
+            <p class="hint">If you retire before your benefit starts, withdrawals cover all your spending until it does, so they're taxed differently.</p>
+          </div>
+
+          <div class="field" id="bridgeReturnField" hidden>
+            <div class="label-row"><label for="bridgeReturn">Real return on bridge money</label><button type="button" class="info" popovertarget="tip-bridge-return" aria-label="About the bridge return">i</button></div>
+            <div class="affix" data-suffix="%">
+              <input id="bridgeReturn" name="bridgeReturn" type="number" inputmode="decimal" min="-5" max="20" step="0.1" value="2">
+            </div>
+            <p class="hint">For the money that covers the years before your benefit starts. About 2% is what a TIPS ladder pays; it's never more than your portfolio's return.</p>
+          </div>
+
           <div class="field">
             <div class="label-row"><label for="earlyAccess">Withdrawals before 59½</label><button type="button" class="info" popovertarget="tip-early" aria-label="About early withdrawals">i</button></div>
             <select id="earlyAccess" name="earlyAccess">
               <option value="penalty" selected>Pay the 10% penalty until 59½</option>
               <option value="rule55">Rule of 55 (leave my job at 55 or later)</option>
               <option value="rule50">Rule of 55 for public safety (age 50)</option>
-              <option value="none">No penalty (72(t), Roth ladder, 457(b), taxable)</option>
+              <option value="none">No penalty (72(t), Roth ladder, 457(b))</option>
             </select>
             <p class="hint">Only matters if you retire before 59½. Retirement-account withdrawals before then usually owe a 10% penalty on top of income tax.</p>
+          </div>
+
+          <div class="field">
+            <label for="earlyAccessible">Savings you can use before 59½</label>
+            <div class="affix" data-prefix="$">
+              <input id="earlyAccessible" name="earlyAccessible" type="text" inputmode="decimal" autocomplete="off" data-amount value="0">
+            </div>
+            <p class="hint">Optional. The part of your current balance in a taxable account, or Roth IRA contributions, which you can withdraw before 59½ without the 10% penalty. These pay the first early withdrawals, so the penalty only applies to what they don't cover.</p>
           </div>
 
           <div class="field">
@@ -251,7 +278,7 @@
             <div class="affix" data-suffix="%">
               <input id="customVolatility" name="customVolatility" type="number" inputmode="decimal" min="0" max="60" step="1" value="15">
             </div>
-            <p class="hint">Typical yearly swing. The S&amp;P 500 is about 17%.</p>
+            <p class="hint">Typical yearly swing. The S&amp;P 500 has been about 19%.</p>
           </div>
         </details>
 
@@ -287,7 +314,10 @@
             <p class="hint">The part that comes from Roth money, HSA money spent on medical costs, or a taxable account's contributions, which isn't taxed.</p>
           </div>
 
+          <h3 class="tax-phase" id="taxPostHeading" hidden>Once your benefit starts</h3>
           <dl class="tax-rows" id="taxRows"></dl>
+          <h3 class="tax-phase" id="taxBridgeHeading" hidden>Before your benefit starts</h3>
+          <dl class="tax-rows" id="taxBridgeRows" hidden></dl>
           <p class="hint" id="taxModalNote"></p>
 
           <div class="modal-actions">
@@ -315,6 +345,22 @@
             <label for="ssStartAge">Age you started working</label>
             <input id="ssStartAge" name="ssStartAge" type="number" inputmode="numeric" min="14" max="70" step="1" value="22">
             <p class="hint">Years of earnings run from here to your retirement age.</p>
+          </div>
+
+          <div class="field">
+            <label for="ssWageGrowth">Real wage growth per year</label>
+            <div class="affix" data-suffix="%">
+              <input id="ssWageGrowth" name="ssWageGrowth" type="number" inputmode="decimal" min="-2" max="3" step="0.1" value="1">
+            </div>
+            <p class="hint">How much faster average wages grow than prices. The benefit formula rises with wages until you turn 62; about 1% is the long-run norm. Use 0% for today's formula as is.</p>
+          </div>
+
+          <div class="field">
+            <div class="check-row">
+              <input id="ssCut" name="ssCut" type="checkbox">
+              <label for="ssCut">Plan for a cut if the trust fund runs out</label>
+            </div>
+            <p class="hint" id="ssCutHint"></p>
           </div>
 
           <dl class="tax-rows" id="ssRows"></dl>
@@ -372,6 +418,7 @@
 
         <p id="summary" class="summary"></p>
         <p id="earlyNote" class="note" role="note" hidden></p>
+        <p id="earlyNeed" class="note" role="note" hidden></p>
         <p id="limitWarning" class="note warn" role="note" hidden></p>
         <p id="megaWarning" class="note warn" role="note" hidden></p>
 
@@ -420,11 +467,11 @@
     </div>
     <div id="tip-fire" class="tip" popover>
       <h2>FIRE number</h2>
-      <p>The balance that can fund retirement: annual spending (grossed up for tax, less any Social Security or pension) divided by your safe withdrawal rate. Reach it and you can retire fully.</p>
+      <p>The balance that can fund retirement: annual spending (less any Social Security or pension, grossed up for tax) divided by your safe withdrawal rate, plus enough for any years before your benefit starts. Reach it and you can retire fully.</p>
     </div>
     <div id="tip-swr" class="tip" popover>
       <h2>Safe withdrawal rate</h2>
-      <p>The share of your portfolio you withdraw in the first year of retirement, then adjust for inflation. 4% has historically lasted about 30 years; use a lower rate for a longer retirement.</p>
+      <p>The share of your portfolio you withdraw in the first year of retirement, then adjust for inflation. 4% has historically lasted about 30 years; use a lower rate for a longer retirement. Below the field, the calculator suggests a rate for how long yours could last, planning to age 95: about 3.5% for 50 years and 3.3% for 60, from historical studies.</p>
     </div>
     <div id="tip-return" class="tip" popover>
       <h2>Real return</h2>
@@ -432,15 +479,19 @@
     </div>
     <div id="tip-tax" class="tip" popover>
       <h2>Tax on withdrawals</h2>
-      <p>A single average rate applied to withdrawals, since pre-tax money in a traditional 401(k), 403(b), 457(b), TSP or IRA is taxed as income. Spending is grossed up so you net the amount you entered. Use 0% for Roth money (HSA money spent on medical costs is tax-free too). The estimate below the field uses the 2025 federal brackets and standard deduction; open Fine-tune to change the filing status, add state tax or a tax-free share.</p>
+      <p>An average rate applied to withdrawals, since pre-tax money in a traditional 401(k), 403(b), 457(b), TSP or IRA is taxed as income. Spending is grossed up so you net the amount you entered. Use 0% for Roth money (HSA money spent on medical costs is tax-free too). The estimate below the field uses the 2025 federal brackets and standard deduction; open Fine-tune to change the filing status, add state tax or a tax-free share. With a Social Security or pension benefit, this rate applies once the benefit starts, and a second rate covers the years before it, when your withdrawals pay for everything.</p>
     </div>
     <div id="tip-bridge" class="tip" popover>
       <h2>Social Security bridge</h2>
       <p>If you retire before Social Security or a pension starts, your savings have to cover your full spending until they do. The calculator adds enough for those bridge years, then counts the benefit against spending afterward.</p>
     </div>
+    <div id="tip-bridge-return" class="tip" popover>
+      <h2>Bridge return</h2>
+      <p>The bridge years before your benefit starts are a fixed bill that comes due early, so a market drop just after you retire could leave them short. The calculator prices them at a safe real return, as if you set that money aside in TIPS or similar bonds, instead of counting on your portfolio's average return. Raise it to your portfolio's return to accept that risk.</p>
+    </div>
     <div id="tip-early" class="tip" popover>
       <h2>Withdrawals before 59½</h2>
-      <p>Taking money out of a 401(k), 403(b), TSP or IRA before 59½ usually costs a 10% penalty on top of income tax, so retiring early needs a bigger balance to cover it until 59½. The Rule of 55 waives the penalty on the 401(k) or 403(b) of the employer you leave in or after the year you turn 55 (50 for public-safety workers in a governmental plan); IRAs and old employers' plans don't qualify unless rolled in first. Retire before that age and the penalty applies until 59½. Choose "No penalty" if you'll bridge the gap another way: 72(t) substantially equal payments, a Roth conversion ladder, governmental 457(b) money or taxable savings.</p>
+      <p>Taking money out of a 401(k), 403(b), TSP or IRA before 59½ usually costs a 10% penalty on top of income tax, so retiring early needs a bigger balance to cover it until 59½. Savings you can already reach (taxable accounts, Roth IRA contributions) pay the first years penalty-free. The Rule of 55 waives the penalty on the 401(k) or 403(b) of the employer you leave in or after the year you turn 55 (50 for public-safety workers in a governmental plan); IRAs and old employers' plans don't qualify unless rolled in first. Retire before that age and the penalty applies until 59½. Choose "No penalty" if you'll bridge the gap another way: 72(t) substantially equal payments, a Roth conversion ladder or governmental 457(b) money.</p>
     </div>
     <div id="tip-mega" class="tip" popover>
       <h2>Mega Backdoor Roth</h2>

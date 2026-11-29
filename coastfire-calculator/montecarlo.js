@@ -1,6 +1,6 @@
 // Monte Carlo helpers: seeded random market paths and statistics over them.
 // All functions are pure; randomness only enters through an explicit seed.
-import { simulate, firstMonthAtOrAbove } from "./calc.js?v=c6dcd7d35c";
+import { simulate, firstMonthAtOrAbove } from "./calc.js?v=692e258af6";
 
 const EPSILON = 1e-9;
 
