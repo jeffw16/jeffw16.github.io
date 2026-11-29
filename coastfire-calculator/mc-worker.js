@@ -1,6 +1,6 @@
 // Runs the Monte Carlo risk calculation off the main thread.
 // Messages in: { id, inputs }. Messages out: { id, risk }.
-import { createRiskRunner } from "./risk.js?v=aea5148f5a";
+import { createRiskRunner } from "./risk.js?v=692e258af6";
 
 const run = createRiskRunner();
 

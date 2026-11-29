@@ -34,11 +34,18 @@ matches the chosen rate; per-portfolio volatility). Each preset's rate and volat
 log-return spread of the same stock/bond mix in the 1928–2025 data below (a unit test keeps them within tolerance) for a likely range and chances of success. Or replay
 history: real (after-inflation) returns of the S&P 500 and 10-year Treasuries, 1928–2025, mixed to match the
 portfolio, starting in every year (later years wrap around to 1928) — with the worst start year named. Sources
-(NYU/Damodaran returns, BLS CPI-U via FRED, December-to-December) are listed in `history.js`. Early-withdrawal
-penalties are not modeled in the FIRE number, but retiring before 59½ shows how much the withdrawals until then come
-to (valued at retirement at the bridge return), money that must come from somewhere you can reach without the 10%
-penalty. An optional "Savings you can use before 59½" (part of the current balance: taxable savings, Roth IRA
-contributions) is grown at the portfolio return and compared with it, with a warning when it falls short before 55.
+(NYU/Damodaran returns, BLS CPI-U via FRED, December-to-December) are listed in `history.js`.
+
+Retiring before 59½: by default, withdrawals until 59½ pay the 10% early-withdrawal penalty on top of the tax rate
+(grossed up by 1 / (1 − tax − 10%), with each phase's tax rate), valued at the bridge return, so the FIRE number grows the
+earlier you retire and the FIRE card shows how much of it is the penalty. An optional "Savings you can use before 59½"
+(part of the current balance: taxable savings, Roth IRA contributions) is grown at the portfolio return and pays the
+first of those withdrawals penalty-free, so only the share it leaves uncovered is penalized; the page shows what the
+years to 59½ need and warns when those savings fall short before 55. "Withdrawals before 59½" can instead apply the
+**Rule of 55** (no penalty when you retire at 55 or later; retiring earlier, the penalty applies until 59½), its
+public-safety version at 50, or count early access as penalty-free (72(t) payments, a Roth conversion ladder,
+governmental 457(b) money). The rule is applied to the whole balance, and the age test is your retirement age rather
+than the calendar year you turn 55; 5-year Roth conversion waits aren't modeled.
 
 The tax-rate field is a plain number (10% by default); with a benefit, it is the rate once the benefit starts and a
 second field holds the rate for the bridge years before it (it follows the first in saves and links that don't

@@ -10,24 +10,26 @@ import {
   chartEndAge,
   buildSeries,
   splitAge,
-} from "./calc.js?v=aea5148f5a";
+} from "./calc.js?v=692e258af6";
 import {
   requiredBalance,
   spendingFromRequired,
   benefitCoversSpending,
   earlyAccessGuidance,
   earlyAccessNeed,
+  earlyPenaltyCost,
   EARLY_ACCESS_AGE,
+  EARLY_ACCESS_OPTIONS,
   suggestedWithdrawalRate,
   PLAN_TO_AGE,
-} from "./retirement.js?v=aea5148f5a";
-import { IRS_LIMITS } from "./limits.js?v=aea5148f5a";
-import { computeScenario, sensitivity } from "./scenario.js?v=aea5148f5a";
-import { createRiskRunner, describeRisk, riskTitle } from "./risk.js?v=aea5148f5a";
-import { SS_YEAR, EARLIEST_AGE, LATEST_AGE, COUNTED_YEARS, MIN_YEARS, TRUST_FUND, estimateBenefit } from "./socialsecurity.js?v=aea5148f5a";
-import { TAX_YEAR, FILING_STATUSES, estimateRates } from "./tax.js?v=aea5148f5a";
-import { parseAmount, groupDigits, formatWithCaret, deleteAcrossComma, formatAge, formatAgeParts, formatAgeOrNote, contributionLabel } from "./format.js?v=aea5148f5a";
-import { STORAGE_KEY, serializeState, parseSavedState, isDefaultState, savedKeys, encodeQuery, decodeQuery, followDefaults, fillFollowers } from "./persist.js?v=aea5148f5a";
+} from "./retirement.js?v=692e258af6";
+import { IRS_LIMITS } from "./limits.js?v=692e258af6";
+import { computeScenario, sensitivity } from "./scenario.js?v=692e258af6";
+import { createRiskRunner, describeRisk, riskTitle } from "./risk.js?v=692e258af6";
+import { SS_YEAR, EARLIEST_AGE, LATEST_AGE, COUNTED_YEARS, MIN_YEARS, TRUST_FUND, estimateBenefit } from "./socialsecurity.js?v=692e258af6";
+import { TAX_YEAR, FILING_STATUSES, estimateRates } from "./tax.js?v=692e258af6";
+import { parseAmount, groupDigits, formatWithCaret, deleteAcrossComma, formatAge, formatAgeParts, formatAgeOrNote, contributionLabel } from "./format.js?v=692e258af6";
+import { STORAGE_KEY, serializeState, parseSavedState, isDefaultState, savedKeys, encodeQuery, decodeQuery, followDefaults, fillFollowers } from "./persist.js?v=692e258af6";
 
 const $ = (id) => document.getElementById(id);
 const form = $("inputs");
@@ -76,7 +78,7 @@ for (const el of form.querySelectorAll("[data-amount]")) {
 // calculation uses; editing it directly back-fills spending. Everything that
 // changes the amount needed at the traditional retirement age re-derives it.
 const setAmount = (id, value) => { if (Number.isFinite(value)) $(id).value = groupDigits(String(Math.round(value))); };
-const FIRE_DRIVERS = ["spending", "swr", "taxRate", "bridgeTaxRate", "bridgeReturn", "benefit", "benefitAge", "retirementAge", "portfolio", "returnModel", "customReturn", "customVolatility"];
+const FIRE_DRIVERS = ["spending", "swr", "taxRate", "bridgeTaxRate", "bridgeReturn", "benefit", "benefitAge", "earlyAccess", "earlyAccessible", "age", "retirementAge", "portfolio", "returnModel", "customReturn", "customVolatility"];
 for (const id of FIRE_DRIVERS) {
   $(id).addEventListener("input", syncFire);
   $(id).addEventListener("change", syncFire);
@@ -132,8 +134,8 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { ch
 // ---------- Saved values ----------
 
 // Form fields remembered in localStorage, by name.
-const FIELDS = ["mode", "age", "balance", "contribution", "targetAge", "retirementAge", "salary", "contributionUnit", "matchRate", "matchCap", "raise", "spending", "swr", "taxRate", "bridgeTaxRate", "bridgeReturn", "benefit", "benefitAge", "earlyAccessible", "fire", "portfolio", "returnModel", "customReturn", "customVolatility", "filingStatus", "stateTax", "rothShare", "ssEarnings", "ssStartAge", "ssWageGrowth", "ssCut", "megaBackdoor", "megaContribution", "otherContribution", "employerContribution"];
-const ALLOWED = { mode: ["contribution", "target"], contributionUnit: ["usd", "pct"], megaBackdoor: ["off", "on"], ssCut: ["off", "on"], returnModel: ["fixed", "montecarlo", "historical"], filingStatus: FILING_STATUSES.map((s) => s.id), portfolio: [...PORTFOLIOS.map((p) => p.id), "custom"] };
+const FIELDS = ["mode", "age", "balance", "contribution", "targetAge", "retirementAge", "salary", "contributionUnit", "matchRate", "matchCap", "raise", "spending", "swr", "taxRate", "bridgeTaxRate", "bridgeReturn", "benefit", "benefitAge", "earlyAccess", "earlyAccessible", "fire", "portfolio", "returnModel", "customReturn", "customVolatility", "filingStatus", "stateTax", "rothShare", "ssEarnings", "ssStartAge", "ssWageGrowth", "ssCut", "megaBackdoor", "megaContribution", "otherContribution", "employerContribution"];
+const ALLOWED = { mode: ["contribution", "target"], contributionUnit: ["usd", "pct"], megaBackdoor: ["off", "on"], ssCut: ["off", "on"], returnModel: ["fixed", "montecarlo", "historical"], earlyAccess: EARLY_ACCESS_OPTIONS.map((o) => o.id), filingStatus: FILING_STATUSES.map((s) => s.id), portfolio: [...PORTFOLIOS.map((p) => p.id), "custom"] };
 
 // Checkboxes are saved as "on" / "off".
 const isCheckbox = (name) => form.elements[name].type === "checkbox";
@@ -239,6 +241,9 @@ function needAt(retireAge) {
     retireAge,
     annualReturn: resolveReturn($("portfolio").value, num("customReturn") / 100),
     bridgeReturn: num("bridgeReturn") / 100,
+    earlyAccess: $("earlyAccess").value,
+    age: num("age"),
+    accessible: numOr0("earlyAccessible"),
   };
 }
 
@@ -289,6 +294,7 @@ function readInputs() {
     benefitAge: num("benefitAge"),
     fire: num("fire"),
     earlyAccessible: numOr0("earlyAccessible"),
+    earlyAccess: $("earlyAccess").value,
     portfolio,
     annualReturn: resolveReturn(portfolio, num("customReturn") / 100),
     returnModel: $("returnModel").value,
@@ -715,22 +721,25 @@ function update() {
   }
   setCard("cardSecondary", coastCard);
 
-  // The FIRE number depends on the retirement age only when a benefit starts later.
+  // The FIRE number depends on the retirement age only when a benefit starts later
+  // or withdrawals before 59½ pay the penalty.
   const fireCardAge = isTarget ? i.targetAge : fireAge ?? i.retirementAge;
   const fireNeeded = requiredAt(fireCardAge);
+  const penaltyNeeded = penaltyPart(i, fireCardAge, fireNeeded);
   setCard("cardFire", {
-    label: i.benefit > 0 ? `FIRE number (retire at ${splitAge(fireCardAge).years})` : "FIRE number",
+    label: i.benefit > 0 || fireCardAge < EARLY_ACCESS_AGE ? `FIRE number (retire at ${splitAge(fireCardAge).years})` : "FIRE number",
     value: money.format(fireNeeded),
     sub: `${money.format(i.spending)}/yr spending at a ${pct.format(i.swr)} withdrawal rate`
       + (i.taxRate > 0 ? `, ${pct.format(i.taxRate)} tax` : "")
       + (i.benefit > 0 ? ` · ${money.format(i.benefit)}/yr benefit from ${i.benefitAge}` : "")
+      + (penaltyNeeded > 0 ? ` · ${money.format(penaltyNeeded)} for the early-withdrawal penalty` : "")
       + (isTarget && fireAge !== null ? ` · reached at ${formatAge(fireAge)}` : ""),
   });
 
   const earlyAge = isTarget ? i.targetAge : fireAge ?? Infinity;
-  const guidance = earlyAccessGuidance(earlyAge);
+  const guidance = earlyAccessGuidance(earlyAge, i.earlyAccess);
   $("earlyNote").hidden = guidance === "none";
-  $("earlyNote").textContent = EARLY_NOTES[guidance] ?? "";
+  $("earlyNote").textContent = guidance === "none" ? "" : earlyNote(guidance, i.earlyAccess, earlyAge, penaltyPart(i, earlyAge, requiredAt(earlyAge)));
   renderEarlyNeed(i, earlyAge, guidance);
   setCard("cardCoast", {
     value: money.format(coastNow),
@@ -763,25 +772,53 @@ function renderEarlyNeed(i, retireAge, guidance) {
   const el = $("earlyNeed");
   if (guidance === "none" || !Number.isFinite(retireAge)) { el.hidden = true; return; }
   const e = earlyAccessNeed({ ...i, retireAge, accessible: i.earlyAccessible });
+  // Nothing to bridge when a Rule of 55 that applies, or another penalty-free route, is chosen.
+  if (!(e.months > 0)) { el.hidden = true; return; }
   const { years: y, months: m } = splitAge(e.months / 12);
   const span = `${y} year${y === 1 ? "" : "s"}${m ? ` ${m} month${m === 1 ? "" : "s"}` : ""}`;
   const retireText = formatAge(retireAge);
   const unlock = String(EARLY_ACCESS_AGE).replace(".5", "½");
-  let text = `Retiring at ${retireText} leaves ${span} until ${unlock}. Your withdrawals over that time come to about ${money.format(e.needed)} ` +
-    `(valued at retirement, in today's dollars). Taken from a 401(k), 403(b) or IRA, they'd owe the 10% penalty unless you use one of the options above.`;
+  const until = e.months < Math.round((EARLY_ACCESS_AGE - retireAge) * 12) ? "the Rule of 55 applies" : unlock;
+  let text = `Retiring at ${retireText} leaves ${span} until ${until}. Your withdrawals over that time come to about ${money.format(e.needed)} ` +
+    `(valued at retirement, in today's dollars). Taken from a 401(k), 403(b) or IRA, they'd owe the 10% penalty, which your FIRE number counts on the part your savings below don't cover.`;
   if (i.earlyAccessible > 0) {
     text += ` Your ${money.format(i.earlyAccessible)} of savings you can use before ${unlock} should grow to about ${money.format(e.accessibleAtRetirement)} by then` +
       (e.shortfall > 0 ? `, ${money.format(e.shortfall)} short.` : ", enough to cover it.");
   }
   el.textContent = text;
-  el.classList.toggle("warn", guidance === "before-55" && i.earlyAccessible > 0 && e.shortfall > 0);
+  el.classList.toggle("warn", retireAge < 55 && i.earlyAccessible > 0 && e.shortfall > 0);
   el.hidden = false;
 }
 
-const EARLY_NOTES = {
-  "rule-of-55": "Retiring at 55–59½? The Rule of 55 lets you withdraw from the 401(k) or 403(b) of the employer you leave in or after the year you turn 55 without the 10% early-withdrawal penalty (age 50 for public-safety workers in a government plan). Governmental 457(b) plans have no early-withdrawal penalty at all; IRAs don't qualify.",
-  "before-55": "Retiring before 55 means bridging to 59½ — for example with 72(t) substantially equal payments, a Roth conversion ladder, governmental 457(b) money (no early-withdrawal penalty), or taxable savings. This calculator doesn't model early-withdrawal penalties.",
-};
+/** Dollars of the balance needed to retire at `retireAge` that go to the early-withdrawal penalty. */
+function penaltyPart(i, retireAge, needed) {
+  const need = { ...i, retireAge, accessible: i.earlyAccessible };
+  const cost = earlyPenaltyCost(need);
+  if (!(cost > 0)) return 0;
+  const total = requiredBalance(need);
+  return total > 0 && Number.isFinite(needed) ? (cost / total) * needed : 0;
+}
+
+const AVOID_PENALTY = "72(t) substantially equal payments, a Roth conversion ladder, governmental 457(b) money (no early-withdrawal penalty) or taxable savings";
+
+function earlyNote(guidance, earlyAccess, retireAge, penalty) {
+  const at = formatAge(retireAge);
+  const cost = penalty > 0 ? ` That adds about ${money.format(penalty)} to your FIRE number.` : "";
+  switch (guidance) {
+    case "penalty":
+      return `Retiring at ${at}, withdrawals until 59½ are counted with the 10% early-withdrawal penalty on top of income tax.${cost}`
+        + (retireAge >= 55 ? " If you leave your employer in or after the year you turn 55, the Rule of 55 waives it for that employer's 401(k) or 403(b): choose it under Withdrawals before 59½." : "")
+        + ` You can also avoid it with ${AVOID_PENALTY}.`;
+    case "rule-of-55":
+      return `Using the Rule of 55: leaving your job at ${at}, withdrawals from that employer's 401(k) or 403(b) are penalty-free. It doesn't cover IRAs or earlier employers' plans unless you roll them in before you leave, and the plan must allow partial withdrawals.`;
+    case "rule-too-early":
+      return `The Rule of 55 only applies if you leave your job in or after the year you turn ${earlyAccess === "rule50" ? 50 : 55}, so retiring at ${at} the 10% penalty is counted until 59½.${cost} You could bridge with ${AVOID_PENALTY}.`;
+    case "penalty-free":
+      return `Withdrawals before 59½ are counted as penalty-free. Make sure you have a way to get there: ${AVOID_PENALTY}.`;
+    default:
+      return "";
+  }
+}
 
 function summaryHtml(s) {
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -842,7 +879,7 @@ function getWorker(id, inputs) {
   if (workerFailed) return null;
   if (riskWorker) return riskWorker;
   try {
-    riskWorker = new Worker(new URL("./mc-worker.js?v=aea5148f5a", import.meta.url), { type: "module" });
+    riskWorker = new Worker(new URL("./mc-worker.js?v=692e258af6", import.meta.url), { type: "module" });
     riskWorker.onmessage = (event) => applyRisk(event.data.id, event.data.risk, chartContext?.inputs);
     riskWorker.onerror = () => {
       workerFailed = true;

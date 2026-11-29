@@ -9,7 +9,10 @@ import {
   requiredBalanceFn,
   earlyAccessGuidance,
   earlyAccessNeed,
+  earlyPenaltyCost,
+  penaltyFreeAge,
   EARLY_ACCESS_AGE,
+  EARLY_PENALTY_RATE,
   bridgeRate,
   DEFAULT_BRIDGE_RETURN,
   suggestedWithdrawalRate,
@@ -62,8 +65,9 @@ describe("requiredBalance", () => {
   it("matches spending / swr at zero tax", () => {
     assert.equal(requiredBalance({ ...need, taxRate: 0 }), 1_000_000);
   });
-  it("does not depend on retirement age without a benefit", () => {
-    assert.equal(requiredBalance({ ...need, retireAge: 50 }), requiredBalance({ ...need, retireAge: 70 }));
+  it("does not depend on retirement age without a benefit or penalty", () => {
+    const n = { ...need, earlyAccess: "none" };
+    assert.equal(requiredBalance({ ...n, retireAge: 50 }), requiredBalance({ ...n, retireAge: 70 }));
   });
   it("a benefit that has started lowers the need to the shortfall", () => {
     const r = requiredBalance({ ...need, taxRate: 0, benefit: 15_000, benefitAge: 62, retireAge: 65 });
@@ -113,7 +117,7 @@ describe("bridgeRate", () => {
 });
 
 describe("requiredBalance: bridge return", () => {
-  const withBridge = { ...need, taxRate: 0, benefit: 20_000, benefitAge: 67, retireAge: 45 };
+  const withBridge = { ...need, taxRate: 0, benefit: 20_000, benefitAge: 67, retireAge: 45, earlyAccess: "none" };
   it("prices the bridge years at the bridge return", () => {
     close(requiredBalance({ ...withBridge, bridgeReturn: 0.02 }), 20_000 / 0.04 + 20_000 * annuityFactor(0.02, 22 * 12));
   });
@@ -137,7 +141,7 @@ describe("requiredBalance: bridge return", () => {
 });
 
 describe("requiredBalance: bridge tax rate", () => {
-  const withBridge = { ...need, benefit: 20_000, benefitAge: 67, retireAge: 45, bridgeReturn: 0.02 };
+  const withBridge = { ...need, benefit: 20_000, benefitAge: 67, retireAge: 45, bridgeReturn: 0.02, earlyAccess: "none" };
   it("grosses bridge withdrawals up at the bridge rate and later ones at the main rate", () => {
     const r = requiredBalance({ ...withBridge, taxRate: 0.027, bridgeTaxRate: 0.071 });
     const post = 20_000 / (1 - 0.027);
@@ -226,8 +230,8 @@ describe("requiredBalanceFn", () => {
     const f = requiredBalanceFn(need, 65, 1_500_000);
     close(f(65), 1_500_000);
   });
-  it("is constant across ages without a benefit", () => {
-    const f = requiredBalanceFn(need, 65, 1_500_000);
+  it("is constant across ages without a benefit or penalty", () => {
+    const f = requiredBalanceFn({ ...need, earlyAccess: "none" }, 65, 1_500_000);
     close(f(50), 1_500_000);
     close(f(80), 1_500_000);
   });
@@ -272,18 +276,121 @@ describe("suggestedWithdrawalRate", () => {
   });
 });
 
+describe("penaltyFreeAge", () => {
+  it("is 59.5 with the penalty, or the retirement age if later", () => {
+    assert.equal(penaltyFreeAge(45, "penalty"), 59.5);
+    assert.equal(penaltyFreeAge(62, "penalty"), 62);
+  });
+  it("is the retirement age under the Rule of 55 from 55, else 59.5", () => {
+    assert.equal(penaltyFreeAge(55, "rule55"), 55);
+    assert.equal(penaltyFreeAge(57, "rule55"), 57);
+    assert.equal(penaltyFreeAge(54.9, "rule55"), 59.5);
+  });
+  it("uses age 50 for public-safety workers", () => {
+    assert.equal(penaltyFreeAge(50, "rule50"), 50);
+    assert.equal(penaltyFreeAge(49, "rule50"), 59.5);
+  });
+  it("is the retirement age when early access is penalty-free", () => {
+    assert.equal(penaltyFreeAge(40, "none"), 40);
+  });
+  it("defaults to paying the penalty", () => {
+    assert.equal(penaltyFreeAge(50), 59.5);
+  });
+});
+
+describe("requiredBalance with the early-withdrawal penalty", () => {
+  const n = { ...need, taxRate: 0.2, annualReturn: 0 };
+  it("adds the penalty on withdrawals until 59.5", () => {
+    // At a 0% return the bridge is just the sum of the extra withdrawals: 9.5 years.
+    const extra = 40_000 / (1 - 0.2 - EARLY_PENALTY_RATE) - 40_000 / 0.8;
+    close(requiredBalance({ ...n, retireAge: 50 }), 40_000 / 0.8 / 0.04 + extra * 9.5);
+    close(earlyPenaltyCost({ ...n, retireAge: 50 }), extra * 9.5);
+  });
+  it("is unchanged from 59.5 on", () => {
+    assert.equal(earlyPenaltyCost({ ...n, retireAge: 59.5 }), 0);
+    assert.equal(earlyPenaltyCost({ ...n, retireAge: 65 }), 0);
+  });
+  it("costs more the earlier you retire", () => {
+    assert.ok(earlyPenaltyCost({ ...need, retireAge: 45 }) > earlyPenaltyCost({ ...need, retireAge: 55 }));
+  });
+  it("the Rule of 55 waives it from 55, not before", () => {
+    assert.equal(earlyPenaltyCost({ ...need, retireAge: 55, earlyAccess: "rule55" }), 0);
+    close(earlyPenaltyCost({ ...need, retireAge: 54, earlyAccess: "rule55" }), earlyPenaltyCost({ ...need, retireAge: 54 }));
+  });
+  it("only penalizes the shortfall once a benefit has started", () => {
+    const b = { ...n, benefit: 30_000, benefitAge: 50, retireAge: 50 };
+    const extra = 10_000 / (1 - 0.2 - EARLY_PENALTY_RATE) - 10_000 / 0.8;
+    close(earlyPenaltyCost(b), extra * 9.5);
+  });
+  it("penalizes full spending before a benefit and the shortfall after it starts", () => {
+    const b = { ...n, benefit: 30_000, benefitAge: 55, retireAge: 50 };
+    const d = 1 / (1 - 0.2 - EARLY_PENALTY_RATE) - 1 / 0.8;
+    close(earlyPenaltyCost(b), d * (40_000 * 5 + 10_000 * 4.5));
+  });
+  it("is NaN when tax plus penalty leaves nothing", () => {
+    assert.ok(Number.isNaN(requiredBalance({ ...need, taxRate: 0.95, retireAge: 50 })));
+  });
+});
+
+describe("requiredBalance: penalty with savings you can use before 59½", () => {
+  const n = { ...need, taxRate: 0.2, annualReturn: 0, retireAge: 50, age: 50 };
+  const full = earlyPenaltyCost(n);
+  it("penalizes only the share of early withdrawals the savings don't cover", () => {
+    const e = earlyAccessNeed({ ...n, accessible: 100_000 });
+    close(earlyPenaltyCost({ ...n, accessible: 100_000 }), full * (e.shortfall / e.needed));
+  });
+  it("is 0 when the savings cover every withdrawal until 59½", () => {
+    assert.equal(earlyPenaltyCost({ ...n, accessible: 1_000_000 }), 0);
+  });
+  it("prices the penalty at the bridge return", () => {
+    const at = (bridgeReturn) => earlyPenaltyCost({ ...need, retireAge: 50, bridgeReturn });
+    assert.ok(at(0.01) > at(0.05));
+  });
+  it("uses the bridge tax rate before a benefit starts", () => {
+    const b = { ...n, benefit: 30_000, benefitAge: 55, bridgeTaxRate: 0.3 };
+    const d = (t) => 1 / (1 - t - EARLY_PENALTY_RATE) - 1 / (1 - t);
+    close(earlyPenaltyCost(b), 40_000 * d(0.3) * 5 + 10_000 * d(0.2) * 4.5);
+  });
+});
+
+describe("earlyAccessNeed with the early-access choice", () => {
+  const n = { ...need, retireAge: 56, age: 40 };
+  it("needs nothing when the Rule of 55 applies or early access is penalty-free", () => {
+    assert.equal(earlyAccessNeed({ ...n, earlyAccess: "rule55" }).months, 0);
+    assert.equal(earlyAccessNeed({ ...n, earlyAccess: "none" }).needed, 0);
+  });
+  it("still runs to 59½ when retiring before the Rule of 55 age", () => {
+    assert.equal(earlyAccessNeed({ ...n, retireAge: 53, earlyAccess: "rule55" }).months, 78);
+  });
+});
+
+describe("spendingFromRequired with the early-withdrawal penalty", () => {
+  for (const extra of [{}, { benefit: 15_000, benefitAge: 67 }, { benefit: 15_000, benefitAge: 52 }, { benefit: 60_000, benefitAge: 62 }]) {
+    it(`inverts requiredBalance (${JSON.stringify(extra)})`, () => {
+      const n = { ...need, ...extra, retireAge: 50 };
+      close(spendingFromRequired({ ...n, required: requiredBalance(n) }), n.spending, 1e-9);
+    });
+  }
+});
+
 describe("earlyAccessGuidance", () => {
-  it("is none at 59.5 and later", () => {
-    assert.equal(earlyAccessGuidance(EARLY_ACCESS_AGE), "none");
-    assert.equal(earlyAccessGuidance(65), "none");
+  it("is none at 59.5 and later, or with no retirement age", () => {
+    assert.equal(earlyAccessGuidance(EARLY_ACCESS_AGE, "penalty"), "none");
+    assert.equal(earlyAccessGuidance(65, "rule55"), "none");
+    assert.equal(earlyAccessGuidance(Infinity), "none");
   });
-  it("is rule-of-55 from 55 up to 59.5", () => {
-    assert.equal(earlyAccessGuidance(55), "rule-of-55");
-    assert.equal(earlyAccessGuidance(59.4), "rule-of-55");
+  it("is penalty before 59.5 by default", () => {
+    assert.equal(earlyAccessGuidance(59.4), "penalty");
+    assert.equal(earlyAccessGuidance(40, "penalty"), "penalty");
   });
-  it("is before-55 below 55", () => {
-    assert.equal(earlyAccessGuidance(54.9), "before-55");
-    assert.equal(earlyAccessGuidance(40), "before-55");
+  it("is rule-of-55 when the rule applies, rule-too-early when retiring before its age", () => {
+    assert.equal(earlyAccessGuidance(55, "rule55"), "rule-of-55");
+    assert.equal(earlyAccessGuidance(54.9, "rule55"), "rule-too-early");
+    assert.equal(earlyAccessGuidance(52, "rule50"), "rule-of-55");
+    assert.equal(earlyAccessGuidance(48, "rule50"), "rule-too-early");
+  });
+  it("is penalty-free when early access is counted as penalty-free", () => {
+    assert.equal(earlyAccessGuidance(45, "none"), "penalty-free");
   });
 });
 
