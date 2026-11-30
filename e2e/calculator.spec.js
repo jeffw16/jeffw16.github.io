@@ -1080,6 +1080,55 @@ test.describe("explanations", () => {
   });
 });
 
+test.describe("input validation", () => {
+  test("a tax rate above 60% is an error and never shows NaN", async ({ page }) => {
+    await page.locator("#retirementAge").fill("50");
+    await page.locator("#taxRate").fill("95");
+    await expect(page.locator("#error")).toContainText("tax rate from 0% to 60%");
+    await expect(page.locator("#taxRate")).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#cardFire")).not.toContainText("NaN");
+    await expect(page.locator("#cardPrimary")).not.toContainText("NaN");
+    await expect(page.locator("#fire")).not.toHaveValue(/NaN/);
+    await page.locator("#taxRate").fill("60");
+    await expect(page.locator("#error")).toBeHidden();
+    await expect(page.locator("#cardFire")).not.toContainText("NaN");
+  });
+
+  test("a bridge tax rate above 60% is an error while a benefit is set", async ({ page }) => {
+    await page.locator("#benefit").fill("20,000");
+    await page.locator("#bridgeTaxRate").fill("95");
+    await expect(page.locator("#error")).toContainText("before your benefit starts from 0% to 60%");
+  });
+
+  test("a cleared bridge tax rate doesn't block once the benefit is 0", async ({ page }) => {
+    await page.locator("#benefit").fill("20,000");
+    await page.locator("#bridgeTaxRate").fill("");
+    await expect(page.locator("#error")).toContainText("before your benefit starts");
+    await page.locator("#benefit").fill("0");
+    await expect(page.locator("#error")).toBeHidden();
+    await expect(card(page, "cardFire")).not.toContainText("NaN");
+    await expect(card(page, "cardFire")).toHaveText("$1,111,111");
+  });
+
+  test("a cleared custom volatility blocks only with Monte Carlo and a custom portfolio", async ({ page }) => {
+    await page.locator("#portfolio").selectOption("custom");
+    await page.locator("#returnModel").selectOption("montecarlo");
+    await page.locator("#customVolatility").fill("");
+    await expect(page.locator("#error")).toContainText("volatility");
+    await page.locator("#returnModel").selectOption("fixed");
+    await expect(page.locator("#error")).toBeHidden();
+  });
+
+  test("invalid fine-tune and Social Security fields don't block the calculator", async ({ page }) => {
+    await page.getByRole("button", { name: "Fine-tune" }).click();
+    await page.getByLabel("State income tax").fill("50");
+    await page.getByLabel("Tax-free share of withdrawals").fill("");
+    await expect(page.locator("#stateTax")).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#error")).toBeHidden();
+    await expect(card(page, "cardFire")).toHaveText("$1,111,111");
+  });
+});
+
 test.describe("bridge years before the benefit", () => {
   test("bridge fields appear only with a benefit", async ({ page }) => {
     await expect(page.locator("#bridgeTaxRate")).toBeHidden();

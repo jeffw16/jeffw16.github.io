@@ -10,9 +10,9 @@ import {
   findFireAge,
   simulate,
   monthlyRate,
-} from "./calc.js?v=db6124c218";
-import { requiredBalanceFn } from "./retirement.js?v=db6124c218";
-import { deferralLimit, firstAgeOverLimit, firstAgeOverAdditionsLimit, afterTaxRoom, annualTotals } from "./limits.js?v=db6124c218";
+} from "./calc.js?v=5e3b71bd55";
+import { requiredBalanceFn } from "./retirement.js?v=5e3b71bd55";
+import { deferralLimit, firstAgeOverLimit, firstAgeOverAdditionsLimit, afterTaxRoom, annualTotals } from "./limits.js?v=5e3b71bd55";
 
 /** After-tax (Mega Backdoor Roth) contribution in the schedule's unit: 0 unless the option is on. */
 export function afterTaxAmountOf(i) {
@@ -78,6 +78,8 @@ export function computeScenario(i) {
   const alreadyCoast = isCoastReached(i.balance, coastNow);
   const options = scheduleOptions(i);
   const scheduleOf = (amount) => contributionSchedule({ ...options, months: Math.round((DEFAULT_MAX_AGE - i.age) * 12), amount });
+  // A target that isn't a finite balance (a tax rate that leaves nothing, say) has no solution, and the limit isn't why.
+  if (isTarget && !Number.isFinite(requiredAt(i.targetAge))) return { unreachable: true, capped: false };
   const amount = isTarget
     ? solveEmployeeAmount({
         ...options, balance: i.balance, annualReturn: i.annualReturn, months: Math.round((i.targetAge - i.age) * 12),

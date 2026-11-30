@@ -1,6 +1,6 @@
 // Pure helpers for how much a retiree needs in retirement accounts: taxes on withdrawals
 // and a Social Security / pension benefit that starts later. No DOM, no globals.
-import { monthlyRate } from "./calc.js?v=db6124c218";
+import { monthlyRate } from "./calc.js?v=5e3b71bd55";
 
 /** Withdrawal needed to net `spending` after an effective tax rate. NaN for rates outside [0, 1). */
 export function grossWithdrawal(spending, taxRate) {
@@ -103,7 +103,8 @@ export function spendingFromRequired({ required, ...need }) {
   const { swr, taxRate, bridgeTaxRate = taxRate } = need;
   const penalty = penaltyFreeAge(need.retireAge, need.earlyAccess) > need.retireAge ? EARLY_PENALTY_RATE : 0;
   const validRate = (t) => t >= 0 && t + penalty < 1;
-  if (!(swr > 0) || !validRate(taxRate) || !validRate(bridgeTaxRate) || !(required >= 0)) return NaN;
+  // The bridge tax rate only matters with a benefit.
+  if (!(swr > 0) || !validRate(taxRate) || (need.benefit > 0 && !validRate(bridgeTaxRate)) || !(required >= 0)) return NaN;
   const at = (spending) => requiredBalance({ ...need, spending });
   // A started benefit covers any spending up to it; otherwise only zero spending needs nothing.
   if (required === 0) return need.benefitAge <= need.retireAge ? need.benefit ?? 0 : 0;

@@ -10,7 +10,7 @@ import {
   chartEndAge,
   buildSeries,
   splitAge,
-} from "./calc.js?v=db6124c218";
+} from "./calc.js?v=5e3b71bd55";
 import {
   requiredBalance,
   spendingFromRequired,
@@ -22,14 +22,14 @@ import {
   EARLY_ACCESS_OPTIONS,
   suggestedWithdrawalRate,
   PLAN_TO_AGE,
-} from "./retirement.js?v=db6124c218";
-import { IRS_LIMITS } from "./limits.js?v=db6124c218";
-import { computeScenario, sensitivity } from "./scenario.js?v=db6124c218";
-import { createRiskRunner, describeRisk, riskTitle } from "./risk.js?v=db6124c218";
-import { SS_YEAR, EARLIEST_AGE, LATEST_AGE, COUNTED_YEARS, MIN_YEARS, TRUST_FUND, estimateBenefit } from "./socialsecurity.js?v=db6124c218";
-import { TAX_YEAR, FILING_STATUSES, estimateRates } from "./tax.js?v=db6124c218";
-import { parseAmount, groupDigits, formatWithCaret, deleteAcrossComma, formatAge, formatAgeParts, formatAgeOrNote, contributionLabel } from "./format.js?v=db6124c218";
-import { STORAGE_KEY, serializeState, parseSavedState, isDefaultState, savedKeys, encodeQuery, decodeQuery, followDefaults, fillFollowers } from "./persist.js?v=db6124c218";
+} from "./retirement.js?v=5e3b71bd55";
+import { IRS_LIMITS } from "./limits.js?v=5e3b71bd55";
+import { computeScenario, sensitivity } from "./scenario.js?v=5e3b71bd55";
+import { createRiskRunner, describeRisk, riskTitle } from "./risk.js?v=5e3b71bd55";
+import { SS_YEAR, EARLIEST_AGE, LATEST_AGE, COUNTED_YEARS, MIN_YEARS, TRUST_FUND, estimateBenefit } from "./socialsecurity.js?v=5e3b71bd55";
+import { TAX_YEAR, FILING_STATUSES, estimateRates } from "./tax.js?v=5e3b71bd55";
+import { parseAmount, groupDigits, formatWithCaret, deleteAcrossComma, formatAge, formatAgeParts, formatAgeOrNote, contributionLabel } from "./format.js?v=5e3b71bd55";
+import { STORAGE_KEY, serializeState, parseSavedState, isDefaultState, savedKeys, encodeQuery, decodeQuery, followDefaults, fillFollowers } from "./persist.js?v=5e3b71bd55";
 
 const $ = (id) => document.getElementById(id);
 const form = $("inputs");
@@ -302,11 +302,15 @@ function readInputs() {
   };
 }
 
+/** Highest tax rate on withdrawals the calculator accepts (60%), so tax plus the 10% penalty stays below 100%. */
+const MAX_TAX_RATE = 0.6;
+
 function validate(i) {
   const problems = [];
-  const check = (id, ok, msg) => {
+  // `blocking: false` flags a field without stopping the calculator, for optional estimators.
+  const check = (id, ok, msg, { blocking = true } = {}) => {
     $(id).setAttribute("aria-invalid", String(!ok));
-    if (!ok) problems.push(msg);
+    if (!ok && blocking) problems.push(msg);
   };
   check("age", Number.isFinite(i.age) && i.age >= 16 && i.age < DEFAULT_MAX_AGE, "Enter a current age between 16 and 99.");
   check("balance", Number.isFinite(i.balance) && i.balance >= 0, "Enter your current retirement balance (0 or more).");
@@ -331,13 +335,14 @@ function validate(i) {
   check("raise", i.raise >= -0.05 && i.raise <= 0.1, "Enter yearly raises from -5% to 10%.");
   check("spending", Number.isFinite(i.spending) && i.spending > 0, "Enter your expected annual spending in retirement.");
   check("swr", Number.isFinite(i.swr) && i.swr > 0, "Enter a withdrawal rate above 0%.");
-  check("taxRate", Number.isFinite(i.taxRate) && i.taxRate >= 0 && i.taxRate < 1, "Enter a tax rate from 0% to 60%.");
-  check("bridgeTaxRate", Number.isFinite(i.bridgeTaxRate) && i.bridgeTaxRate >= 0 && i.bridgeTaxRate < 1, "Enter a tax rate before your benefit starts from 0% to 60%.");
+  check("taxRate", Number.isFinite(i.taxRate) && i.taxRate >= 0 && i.taxRate <= MAX_TAX_RATE, "Enter a tax rate from 0% to 60%.");
+  // The bridge tax rate only applies, and is only shown, with a benefit.
+  check("bridgeTaxRate", !(i.benefit > 0) || (Number.isFinite(i.bridgeTaxRate) && i.bridgeTaxRate >= 0 && i.bridgeTaxRate <= MAX_TAX_RATE), "Enter a tax rate before your benefit starts from 0% to 60%.");
   check("bridgeReturn", Number.isFinite(i.bridgeReturn) && i.bridgeReturn >= -0.05 && i.bridgeReturn <= 0.2, "Enter a bridge return from -5% to 20%.");
-  check("stateTax", Number.isFinite(num("stateTax")) && num("stateTax") >= 0 && num("stateTax") <= 20, "Enter a state tax rate from 0% to 20%.");
-  check("rothShare", Number.isFinite(num("rothShare")) && num("rothShare") >= 0 && num("rothShare") <= 100, "Enter a tax-free share from 0% to 100%.");
+  check("stateTax", Number.isFinite(num("stateTax")) && num("stateTax") >= 0 && num("stateTax") <= 20, "Enter a state tax rate from 0% to 20%.", { blocking: false });
+  check("rothShare", Number.isFinite(num("rothShare")) && num("rothShare") >= 0 && num("rothShare") <= 100, "Enter a tax-free share from 0% to 100%.", { blocking: false });
   check("benefit", Number.isFinite(i.benefit) && i.benefit >= 0, "Enter a benefit of $0 or more per year.");
-  check("ssWageGrowth", Number.isFinite(num("ssWageGrowth")) && num("ssWageGrowth") >= -2 && num("ssWageGrowth") <= 3, "Enter a real wage growth from -2% to 3%.");
+  check("ssWageGrowth", Number.isFinite(num("ssWageGrowth")) && num("ssWageGrowth") >= -2 && num("ssWageGrowth") <= 3, "Enter a real wage growth from -2% to 3%.", { blocking: false });
   check("benefitAge", Number.isFinite(i.benefitAge) && i.benefitAge >= 50 && i.benefitAge <= DEFAULT_MAX_AGE, "Benefit start age must be between 50 and 100.");
   const covered = benefitCoversSpending({ spending: i.spending, benefit: i.benefit, benefitAge: i.benefitAge, retireAge: i.retirementAge });
   setFireLock(covered, i.benefitAge);
@@ -346,7 +351,7 @@ function validate(i) {
     "Savings you can use before 59½ are part of your current balance, so they can't be more than it.");
   check("customReturn", i.portfolio !== "custom" || (Number.isFinite(num("customReturn")) && num("customReturn") > -100),
     "Enter a custom annual return.");
-  check("customVolatility", i.portfolio !== "custom" || (num("customVolatility") >= 0 && num("customVolatility") <= 60),
+  check("customVolatility", !(i.returnModel === "montecarlo" && i.portfolio === "custom") || (num("customVolatility") >= 0 && num("customVolatility") <= 60),
     "Enter a yearly volatility from 0% to 60%.");
   return problems;
 }
@@ -879,7 +884,7 @@ function getWorker(id, inputs) {
   if (workerFailed) return null;
   if (riskWorker) return riskWorker;
   try {
-    riskWorker = new Worker(new URL("./mc-worker.js?v=db6124c218", import.meta.url), { type: "module" });
+    riskWorker = new Worker(new URL("./mc-worker.js?v=5e3b71bd55", import.meta.url), { type: "module" });
     riskWorker.onmessage = (event) => applyRisk(event.data.id, event.data.risk, chartContext?.inputs);
     riskWorker.onerror = () => {
       workerFailed = true;
