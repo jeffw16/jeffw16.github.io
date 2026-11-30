@@ -1,6 +1,6 @@
 // Pure helpers for how much a retiree needs in retirement accounts: taxes on withdrawals
 // and a Social Security / pension benefit that starts later. No DOM, no globals.
-import { monthlyRate } from "./calc.js?v=692e258af6";
+import { monthlyRate } from "./calc.js?v=db6124c218";
 
 /** Withdrawal needed to net `spending` after an effective tax rate. NaN for rates outside [0, 1). */
 export function grossWithdrawal(spending, taxRate) {
@@ -146,7 +146,9 @@ export function requiredBalanceFn(need, anchorAge, anchorValue) {
  * grown at the portfolio return from `age` with no contributions. Returns { months, needed,
  * accessibleAtRetirement, shortfall }; months and needed are 0 from the penalty-free age on.
  */
-export function earlyAccessNeed({ spending, taxRate, bridgeTaxRate = taxRate, benefit = 0, benefitAge = 67, retireAge, annualReturn, bridgeReturn, age, accessible = 0, earlyAccess = DEFAULT_EARLY_ACCESS }) {
+export function earlyAccessNeed({ spending, taxRate, bridgeTaxRate: bridgeTaxRateIn = taxRate, benefit = 0, benefitAge = 67, retireAge, annualReturn, bridgeReturn, age, accessible = 0, earlyAccess = DEFAULT_EARLY_ACCESS }) {
+  // Without a benefit there is no bridge, so the bridge tax rate does not apply (as in `requiredBalance`).
+  const bridgeTaxRate = benefit > 0 ? bridgeTaxRateIn : taxRate;
   const months = Math.max(0, Math.round((penaltyFreeAge(retireAge, earlyAccess) - retireAge) * 12));
   const rate = bridgeRate(annualReturn, bridgeReturn);
   const benefitMonth = Math.min(months, benefit > 0 ? Math.max(0, Math.round((benefitAge - retireAge) * 12)) : months);
@@ -170,7 +172,9 @@ export function earlyAccessNeed({ spending, taxRate, bridgeTaxRate = taxRate, be
  * penalty applies; NaN when a tax rate plus the penalty reaches 100%.
  */
 export function earlyPenaltyCost(need) {
-  const { taxRate, bridgeTaxRate = taxRate, spending, benefit = 0 } = need;
+  const { taxRate, spending, benefit = 0 } = need;
+  // Without a benefit there is no bridge, so the bridge tax rate does not apply.
+  const bridgeTaxRate = benefit > 0 ? need.bridgeTaxRate ?? taxRate : taxRate;
   const e = earlyAccessNeed(need);
   if (!(e.months > 0) || !(e.shortfall > 0)) return 0;
   const extra = (t) => grossWithdrawal(1, t + EARLY_PENALTY_RATE) - grossWithdrawal(1, t);

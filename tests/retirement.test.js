@@ -353,6 +353,20 @@ describe("requiredBalance: penalty with savings you can use before 59½", () => 
   });
 });
 
+describe("bridge tax rate without a benefit", () => {
+  // The bridge tax rate is hidden and unused when there is no benefit, so it must not change the need.
+  const n = { ...need, retireAge: 50, age: 40, bridgeReturn: 0.02 };
+  it("does not change requiredBalance, with the early-withdrawal penalty", () => {
+    close(requiredBalance({ ...n, bridgeTaxRate: 0.1 }), requiredBalance({ ...n, bridgeTaxRate: 0.3 }));
+    close(requiredBalance({ ...n, bridgeTaxRate: 0.3 }), requiredBalance(n));
+  });
+  it("prices early withdrawals and the penalty at the main tax rate", () => {
+    const e = earlyAccessNeed({ ...n, bridgeTaxRate: 0.3 });
+    close(e.needed, (40_000 / 0.9) * annuityFactor(0.02, e.months));
+    close(earlyPenaltyCost({ ...n, bridgeTaxRate: 0.3 }), earlyPenaltyCost(n));
+  });
+});
+
 describe("earlyAccessNeed with the early-access choice", () => {
   const n = { ...need, retireAge: 56, age: 40 };
   it("needs nothing when the Rule of 55 applies or early access is penalty-free", () => {
