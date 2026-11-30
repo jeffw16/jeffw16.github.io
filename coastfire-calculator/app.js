@@ -10,7 +10,7 @@ import {
   chartEndAge,
   buildSeries,
   splitAge,
-} from "./calc.js?v=5e3b71bd55";
+} from "./calc.js?v=182cba4211";
 import {
   requiredBalance,
   spendingFromRequired,
@@ -22,14 +22,14 @@ import {
   EARLY_ACCESS_OPTIONS,
   suggestedWithdrawalRate,
   PLAN_TO_AGE,
-} from "./retirement.js?v=5e3b71bd55";
-import { IRS_LIMITS } from "./limits.js?v=5e3b71bd55";
-import { computeScenario, sensitivity } from "./scenario.js?v=5e3b71bd55";
-import { createRiskRunner, describeRisk, riskTitle } from "./risk.js?v=5e3b71bd55";
-import { SS_YEAR, EARLIEST_AGE, LATEST_AGE, COUNTED_YEARS, MIN_YEARS, TRUST_FUND, estimateBenefit } from "./socialsecurity.js?v=5e3b71bd55";
-import { TAX_YEAR, FILING_STATUSES, estimateRates } from "./tax.js?v=5e3b71bd55";
-import { parseAmount, groupDigits, formatWithCaret, deleteAcrossComma, formatAge, formatAgeParts, formatAgeOrNote, contributionLabel } from "./format.js?v=5e3b71bd55";
-import { STORAGE_KEY, serializeState, parseSavedState, isDefaultState, savedKeys, encodeQuery, decodeQuery, followDefaults, fillFollowers } from "./persist.js?v=5e3b71bd55";
+} from "./retirement.js?v=182cba4211";
+import { IRS_LIMITS } from "./limits.js?v=182cba4211";
+import { computeScenario, sensitivity } from "./scenario.js?v=182cba4211";
+import { createRiskRunner, describeRisk, riskTitle } from "./risk.js?v=182cba4211";
+import { SS_YEAR, EARLIEST_AGE, LATEST_AGE, COUNTED_YEARS, MIN_YEARS, TRUST_FUND, estimateBenefit } from "./socialsecurity.js?v=182cba4211";
+import { TAX_YEAR, FILING_STATUSES, estimateRates } from "./tax.js?v=182cba4211";
+import { parseAmount, groupDigits, formatWithCaret, deleteAcrossComma, formatAge, formatAgeParts, formatAgeOrNote, contributionLabel } from "./format.js?v=182cba4211";
+import { STORAGE_KEY, serializeState, parseSavedState, isDefaultState, savedKeys, encodeQuery, decodeQuery, followDefaults, fillFollowers } from "./persist.js?v=182cba4211";
 
 const $ = (id) => document.getElementById(id);
 const form = $("inputs");
@@ -391,7 +391,7 @@ function currentTaxEstimate(i) {
   if (!(i.spending > 0) || !Number.isFinite(i.benefit) || !(stateRate >= 0 && stateRate <= 0.2) || !(taxFreeShare >= 0 && taxFreeShare <= 1)) return null;
   const status = $("filingStatus").value;
   return {
-    ...estimateRates({ spending: i.spending, benefit: i.benefit, benefitAge: i.benefitAge, retireAge: i.retirementAge, status, stateRate, taxFreeShare }),
+    ...estimateRates({ spending: i.spending, benefit: i.benefit, benefitAge: i.benefitAge, retireAge: i.mode === "target" ? i.targetAge : i.retirementAge, status, stateRate, taxFreeShare }),
     status, stateRate, taxFreeShare,
   };
 }
@@ -550,7 +550,7 @@ function renderSs(i) {
   const wageGrowth = num("ssWageGrowth") / 100;
   const cut = $("ssCut").checked;
   ssEstimate = estimateBenefit({
-    annualEarnings: earnings, startAge: num("ssStartAge"), retirementAge: i.retirementAge, claimAge: i.benefitAge,
+    annualEarnings: earnings, startAge: num("ssStartAge"), retirementAge: i.mode === "target" ? i.targetAge : i.retirementAge, claimAge: i.benefitAge,
     currentAge: i.age, realWageGrowth: Number.isFinite(wageGrowth) ? wageGrowth : 0, payableShare: cut ? TRUST_FUND.payableShare : 1,
   });
   if (!dialog.open) return;
@@ -855,10 +855,12 @@ let riskTimer = null;
 let riskWorker = null;
 let workerFailed = false;
 let syncRunner = null;
+let pendingRisk = null;    // { id, inputs } of the request the worker is computing, if any
 
 function cancelRisk() {
   clearTimeout(riskTimer);
   riskSeq++;
+  pendingRisk = null;
   lastBand = null;
   $("cardRisk").classList.remove("is-busy");
 }
@@ -873,23 +875,33 @@ function requestRisk(inputs, { quiet = false } = {}) {
 function dispatchRisk(id, inputs) {
   const worker = getWorker(id, inputs);
   if (worker) {
+    pendingRisk = { id, inputs };
     worker.postMessage({ id, inputs });
     return;
   }
-  syncRunner ??= createRiskRunner();
-  applyRisk(id, syncRunner(inputs), inputs);
+  try {
+    syncRunner ??= createRiskRunner();
+    applyRisk(id, syncRunner(inputs), inputs);
+  } catch (error) {
+    // Leave the chart as it is rather than the card dimmed for good.
+    console.warn("Simulation failed", error);
+    if (id === riskSeq) $("cardRisk").classList.remove("is-busy");
+  }
 }
 
 function getWorker(id, inputs) {
   if (workerFailed) return null;
   if (riskWorker) return riskWorker;
   try {
-    riskWorker = new Worker(new URL("./mc-worker.js?v=5e3b71bd55", import.meta.url), { type: "module" });
+    riskWorker = new Worker(new URL("./mc-worker.js?v=182cba4211", import.meta.url), { type: "module" });
     riskWorker.onmessage = (event) => applyRisk(event.data.id, event.data.risk, chartContext?.inputs);
     riskWorker.onerror = () => {
       workerFailed = true;
       riskWorker = null;
-      dispatchRisk(riskSeq, chartContext?.inputs ?? inputs);
+      // Rerun the request the worker dropped, unless it was cancelled or superseded meanwhile.
+      const lost = pendingRisk;
+      pendingRisk = null;
+      if (lost && lost.id === riskSeq) dispatchRisk(lost.id, lost.inputs);
     };
   } catch {
     workerFailed = true;
@@ -899,6 +911,7 @@ function getWorker(id, inputs) {
 }
 
 function applyRisk(id, risk, inputs) {
+  if (pendingRisk?.id === id) pendingRisk = null;
   if (id !== riskSeq || !chartContext || risk.unreachable) return; // a newer request superseded this one
   $("cardRisk").classList.remove("is-busy");
   const { rows, hint } = describeRisk(inputs, chartContext.scenario, risk);
@@ -1081,14 +1094,18 @@ function fillSensitivity(i, rows) {
 // A link with parameters defines the whole scenario; otherwise use saved inputs, then defaults.
 /**
  * Saves and links from before the bridge return existed hold a FIRE number that
- * priced the bridge years at the portfolio return. When `fire` is exactly that
- * old figure (so it wasn't typed by hand), re-derive it.
+ * priced the bridge years at the portfolio return, and those from before the
+ * early-withdrawal penalty was counted hold one without it. When `fire` is exactly
+ * such an old figure (so it wasn't typed by hand), re-derive it.
  */
 function refreshOldFire(presentKeys) {
-  if (presentKeys.includes("bridgeReturn")) return;
+  const noBridgeReturn = !presentKeys.includes("bridgeReturn");
+  const noEarlyAccess = !presentKeys.includes("earlyAccess");
+  if (!noBridgeReturn && !noEarlyAccess) return;
   const need = needAt(num("retirementAge"));
-  const old = requiredBalance({ ...need, bridgeReturn: undefined });
-  if (Number.isFinite(old) && Math.abs(Math.round(old) - num("fire")) <= 1) syncFire();
+  const olds = [need.earlyAccess, ...(noEarlyAccess ? ["none"] : [])]
+    .map((earlyAccess) => requiredBalance({ ...need, earlyAccess, ...(noBridgeReturn ? { bridgeReturn: undefined } : {}) }));
+  if (olds.some((old) => Number.isFinite(old) && Math.abs(Math.round(old) - num("fire")) <= 1)) syncFire();
 }
 
 const linkKeys = [...new URLSearchParams(location.search).keys()];

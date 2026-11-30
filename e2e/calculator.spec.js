@@ -4,6 +4,7 @@ import {
 } from "../coastfire-calculator/calc.js";
 import { requiredBalance, requiredBalanceFn, earlyAccessNeed } from "../coastfire-calculator/retirement.js";
 import { formatAge } from "../coastfire-calculator/format.js";
+import { estimateRates } from "../coastfire-calculator/tax.js";
 
 // The default portfolio's real return (the S&P 500 preset).
 const RATE = resolveReturn(DEFAULT_PORTFOLIO_ID);
@@ -609,6 +610,47 @@ const datasets = (page) => page.evaluate(() => Chart.getChart(document.getElemen
 
 const replayHistory = (page) => page.locator("#returnModel").selectOption("historical");
 
+test.describe("when the simulation worker fails", () => {
+  const bandPoints = async (page) => (await datasets(page)).find((d) => d.label === "Likely range (10th\u201390th percentile)").n;
+  const workerScript = (page, body) => (page.expectedErrors.push(/boom|no worker/), page.route("**/mc-worker.js*", (route) =>
+    route.fulfill({ body, contentType: "text/javascript" })));
+
+  test("a cancelled request isn't brought back as a band on a fixed-return chart", async ({ page }) => {
+    // The worker takes a while and then crashes.
+    await workerScript(page, "self.onmessage = () => { setTimeout(() => { throw new Error('boom'); }, 600); };");
+    await simulate(page);
+    await page.waitForTimeout(300); // past the debounce, so the request is with the worker
+    await page.locator("#returnModel").selectOption("fixed");
+    await expect(page.locator("#cardRisk")).toBeHidden();
+    await page.waitForTimeout(1000);
+    await expect(page.locator("#cardRisk")).toBeHidden();
+    await expect(page.locator("#cardRisk")).not.toHaveClass(/is-busy/);
+    expect(await bandPoints(page)).toBe(0);
+  });
+
+  test("the current request still runs on the main thread", async ({ page }) => {
+    await workerScript(page, "self.onmessage = () => { setTimeout(() => { throw new Error('boom'); }, 300); };");
+    await simulate(page);
+    await expect(page.locator("#riskHint")).toContainText("1,000 simulated markets");
+    await expect(page.locator("#cardRisk")).not.toHaveClass(/is-busy/);
+    expect(await bandPoints(page)).toBeGreaterThan(10);
+  });
+
+  test("a failing main-thread run doesn't leave the card dimmed", async ({ page }) => {
+    await workerScript(page, "throw new Error('no worker');");
+    await page.route("**/risk.js*", async (route) => {
+      const body = (await route.fetch()).text();
+      route.fulfill({ body: (await body).replace("return (i) => {", "return (i) => {\n    throw new Error(\"boom\");"), contentType: "text/javascript" });
+    });
+    await page.reload();
+    await expect(page.locator("#cardRisk")).toBeHidden();
+    await simulate(page);
+    await expect(page.locator("#cardRisk")).toBeVisible();
+    await page.waitForTimeout(800);
+    await expect(page.locator("#cardRisk")).not.toHaveClass(/is-busy/);
+  });
+});
+
 test.describe("replaying historical markets", () => {
   test("shows a historical card with the worst start year and a band", async ({ page }) => {
     await replayHistory(page);
@@ -931,6 +973,29 @@ test.describe("tax rate estimate", () => {
   });
 });
 
+test.describe("estimators in target mode", () => {
+  test("the tax estimate uses the target age, not the retirement age", async ({ page }) => {
+    await page.locator("#spending").fill("60000");
+    await page.locator("#benefit").fill("20,000");
+    await page.locator('input[name="mode"][value="target"]').check();
+    await page.locator("#targetAge").fill("45");
+    const at = (retireAge) => estimateRates({ spending: 60_000, benefit: 20_000, benefitAge: 67, retireAge });
+    const pctText = (x) => `${(x * 100).toFixed(1)}%`;
+    expect(at(45).bridgeRate).not.toBeCloseTo(at(65).bridgeRate, 3);
+    await page.getByRole("button", { name: "Fine-tune" }).click();
+    await expect(page.locator("#taxEstimateText")).toContainText(`${pctText(at(45).rate)} once your benefit starts and ${pctText(at(45).bridgeRate)} before it`);
+  });
+
+  test("the Social Security estimate counts years of earnings to the target age", async ({ page }) => {
+    await page.locator('input[name="mode"][value="target"]').check();
+    await page.locator("#targetAge").fill("40");
+    await page.getByRole("button", { name: "Estimate Social Security" }).click();
+    const dialog = page.getByRole("dialog", { name: "Estimate Social Security" });
+    await dialog.getByLabel("Typical yearly earnings").fill("60000");
+    await expect(dialog.locator("#ssRows > div", { hasText: "Years of earnings" })).toContainText("18");
+  });
+});
+
 test.describe("Social Security estimate", () => {
   const open = async (page) => {
     await page.getByRole("button", { name: "Estimate Social Security" }).click();
@@ -1212,6 +1277,34 @@ test.describe("bridge years before the benefit", () => {
     await save("900,000");
     await page.reload();
     await expect(page.locator("#fire")).toHaveValue("900,000");
+  });
+});
+
+test.describe("saves from before the early-withdrawal penalty", () => {
+  test("an old save re-derives a FIRE number that left out the penalty", async ({ page }) => {
+    const base50 = { ...need, retireAge: 50 };
+    const oldFire = Math.round(requiredBalance({ ...base50, earlyAccess: "none" })).toLocaleString("en-US");
+    const newFire = Math.round(requiredBalance({ ...base50, earlyAccess: "penalty" })).toLocaleString("en-US");
+    expect(newFire).not.toBe(oldFire);
+    // Saved with a bridge return but without an early-access choice.
+    const save = (fire) => page.evaluate(([fire]) => localStorage.setItem("coastfire-calculator:v1",
+      JSON.stringify({ version: 1, values: { retirementAge: "50", bridgeReturn: "2", taxRate: "10", fire } })), [fire]);
+    await save(oldFire);
+    await page.reload();
+    await expect(page.locator("#fire")).toHaveValue(newFire);
+    // A hand-typed FIRE number is kept.
+    await save("900,000");
+    await page.reload();
+    await expect(page.locator("#fire")).toHaveValue("900,000");
+  });
+
+  test("a save that already has an early-access choice keeps its FIRE number", async ({ page }) => {
+    const oldFire = Math.round(requiredBalance({ ...need, retireAge: 50, earlyAccess: "none" })).toLocaleString("en-US");
+    await page.evaluate(([fire]) => localStorage.setItem("coastfire-calculator:v1",
+      JSON.stringify({ version: 1, values: { retirementAge: "50", bridgeReturn: "2", taxRate: "10", earlyAccess: "none", fire } })), [oldFire]);
+    await page.reload();
+    await expect(page.locator("#earlyAccess")).toHaveValue("none");
+    await expect(page.locator("#fire")).toHaveValue(oldFire);
   });
 });
 
