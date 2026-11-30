@@ -1,8 +1,8 @@
 // "With market ups and downs": what the Monte Carlo paths say about a scenario.
 // computeRisk is pure; createRiskRunner adds a small cache of the (expensive)
 // random paths so editing contributions doesn't regenerate them.
-import { DEFAULT_MAX_AGE, contributionSchedule, coastPathSchedule } from "./calc.js?v=db6124c218";
-import { computeScenario, scheduleOptions } from "./scenario.js?v=db6124c218";
+import { DEFAULT_MAX_AGE, contributionSchedule, coastPathSchedule } from "./calc.js?v=5e3b71bd55";
+import { computeScenario, scheduleOptions } from "./scenario.js?v=5e3b71bd55";
 import {
   monthlyReturnPaths,
   balancePaths,
@@ -12,9 +12,9 @@ import {
   coastSuccessRate,
   coastConfidenceAge,
   contributionForConfidence,
-} from "./montecarlo.js?v=db6124c218";
-import { formatAge, formatAgeOrNote } from "./format.js?v=db6124c218";
-import { HISTORY, seriesFor, historicalPaths } from "./history.js?v=db6124c218";
+} from "./montecarlo.js?v=5e3b71bd55";
+import { formatAge, formatAgeOrNote } from "./format.js?v=5e3b71bd55";
+import { HISTORY, seriesFor, historicalPaths } from "./history.js?v=5e3b71bd55";
 
 export const PATHS = 1000;
 export const SEED = 1;

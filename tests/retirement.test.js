@@ -179,7 +179,7 @@ describe("spendingFromRequired", () => {
     }
   });
   it("is NaN for a bad bridge tax rate", () => {
-    assert.ok(Number.isNaN(spendingFromRequired({ ...need, bridgeTaxRate: 1, required: 1 })));
+    assert.ok(Number.isNaN(spendingFromRequired({ ...need, benefit: 10_000, bridgeTaxRate: 1, required: 1 })));
   });
   it("inverts requiredBalance on a grid", () => {
     for (const taxRate of [0, 0.1, 0.25]) {
@@ -385,6 +385,14 @@ describe("spendingFromRequired with the early-withdrawal penalty", () => {
       close(spendingFromRequired({ ...n, required: requiredBalance(n) }), n.spending, 1e-9);
     });
   }
+});
+
+describe("spendingFromRequired with an unused bridge tax rate", () => {
+  it("ignores an invalid bridge tax rate when there is no benefit", () => {
+    const n = { ...need, retireAge: 50, required: requiredBalance({ ...need, retireAge: 50 }) };
+    close(spendingFromRequired({ ...n, bridgeTaxRate: NaN }), need.spending, 1e-9);
+    assert.ok(Number.isNaN(spendingFromRequired({ ...n, benefit: 10_000, bridgeTaxRate: NaN })));
+  });
 });
 
 describe("earlyAccessGuidance", () => {

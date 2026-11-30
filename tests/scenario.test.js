@@ -104,6 +104,10 @@ describe("computeScenario (target mode)", () => {
   it("is unreachable when a percent contribution is requested without a salary", () => {
     assert.equal(computeScenario({ ...base, mode: "target", contributionUnit: "pct" }).unreachable, true);
   });
+  it("is unreachable, but not because of the limit, when the target isn't a finite balance", () => {
+    const r = computeScenario({ ...base, mode: "target", targetAge: 50, taxRate: 0.95, earlyAccess: "penalty" });
+    assert.deepEqual(r, { unreachable: true, capped: false });
+  });
   it("is unreachable within the deferral limit, and says so, when the target needs more", () => {
     const tight = { ...base, mode: "target", balance: 0, targetAge: 35 };
     assert.deepEqual(computeScenario(tight), { unreachable: true, capped: true });
