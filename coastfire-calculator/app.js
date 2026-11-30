@@ -10,7 +10,7 @@ import {
   chartEndAge,
   buildSeries,
   splitAge,
-} from "./calc.js?v=692e258af6";
+} from "./calc.js?v=db6124c218";
 import {
   requiredBalance,
   spendingFromRequired,
@@ -22,14 +22,14 @@ import {
   EARLY_ACCESS_OPTIONS,
   suggestedWithdrawalRate,
   PLAN_TO_AGE,
-} from "./retirement.js?v=692e258af6";
-import { IRS_LIMITS } from "./limits.js?v=692e258af6";
-import { computeScenario, sensitivity } from "./scenario.js?v=692e258af6";
-import { createRiskRunner, describeRisk, riskTitle } from "./risk.js?v=692e258af6";
-import { SS_YEAR, EARLIEST_AGE, LATEST_AGE, COUNTED_YEARS, MIN_YEARS, TRUST_FUND, estimateBenefit } from "./socialsecurity.js?v=692e258af6";
-import { TAX_YEAR, FILING_STATUSES, estimateRates } from "./tax.js?v=692e258af6";
-import { parseAmount, groupDigits, formatWithCaret, deleteAcrossComma, formatAge, formatAgeParts, formatAgeOrNote, contributionLabel } from "./format.js?v=692e258af6";
-import { STORAGE_KEY, serializeState, parseSavedState, isDefaultState, savedKeys, encodeQuery, decodeQuery, followDefaults, fillFollowers } from "./persist.js?v=692e258af6";
+} from "./retirement.js?v=db6124c218";
+import { IRS_LIMITS } from "./limits.js?v=db6124c218";
+import { computeScenario, sensitivity } from "./scenario.js?v=db6124c218";
+import { createRiskRunner, describeRisk, riskTitle } from "./risk.js?v=db6124c218";
+import { SS_YEAR, EARLIEST_AGE, LATEST_AGE, COUNTED_YEARS, MIN_YEARS, TRUST_FUND, estimateBenefit } from "./socialsecurity.js?v=db6124c218";
+import { TAX_YEAR, FILING_STATUSES, estimateRates } from "./tax.js?v=db6124c218";
+import { parseAmount, groupDigits, formatWithCaret, deleteAcrossComma, formatAge, formatAgeParts, formatAgeOrNote, contributionLabel } from "./format.js?v=db6124c218";
+import { STORAGE_KEY, serializeState, parseSavedState, isDefaultState, savedKeys, encodeQuery, decodeQuery, followDefaults, fillFollowers } from "./persist.js?v=db6124c218";
 
 const $ = (id) => document.getElementById(id);
 const form = $("inputs");
@@ -879,7 +879,7 @@ function getWorker(id, inputs) {
   if (workerFailed) return null;
   if (riskWorker) return riskWorker;
   try {
-    riskWorker = new Worker(new URL("./mc-worker.js?v=692e258af6", import.meta.url), { type: "module" });
+    riskWorker = new Worker(new URL("./mc-worker.js?v=db6124c218", import.meta.url), { type: "module" });
     riskWorker.onmessage = (event) => applyRisk(event.data.id, event.data.risk, chartContext?.inputs);
     riskWorker.onerror = () => {
       workerFailed = true;
