@@ -3,8 +3,9 @@
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const ROOT = new URL("../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 export const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -40,7 +41,7 @@ export function createStaticServer(root = ROOT) {
   });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT ?? 8765);
   createStaticServer().listen(port, () => console.log(`Serving ${ROOT} on http://localhost:${port}/`));
 }
