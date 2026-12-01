@@ -637,6 +637,21 @@ test.describe("when the simulation worker fails", () => {
     expect(await bandPoints(page)).toBeGreaterThan(10);
   });
 
+  test("when a stale result arrives and the worker then crashes, the newest request is retried", async ({ page }) => {
+    // The first request is answered late (after it has been superseded); the second crashes the worker.
+    await workerScript(page, `let n = 0;
+      self.onmessage = (e) => {
+        if (++n === 1) setTimeout(() => self.postMessage({ id: e.data.id, risk: {} }), 500);
+        else setTimeout(() => { throw new Error('boom'); }, 400);
+      };`);
+    await simulate(page);
+    await page.waitForTimeout(300); // request A is with the worker
+    await page.locator("#contribution").fill("1,500"); // request B supersedes it
+    await expect(page.locator("#riskHint")).toContainText("1,000 simulated markets", { timeout: 10_000 });
+    await expect(page.locator("#cardRisk")).not.toHaveClass(/is-busy/);
+    expect(await bandPoints(page)).toBeGreaterThan(10);
+  });
+
   test("a failing main-thread run doesn't leave the card dimmed", async ({ page }) => {
     await workerScript(page, "throw new Error('no worker');");
     await page.route("**/risk.js*", async (route) => {
@@ -904,6 +919,18 @@ test.describe("tax rate estimate", () => {
     await expect(page.getByRole("button", { name: /^Use / })).toBeHidden(); // already applied
   });
 
+  test("shows no estimate while the target age is blank or invalid", async ({ page }) => {
+    await page.locator('input[name="mode"][value="target"]').check();
+    await page.locator("#targetAge").fill("");
+    await expect(estimate(page)).not.toContainText("NaN");
+    await expect(estimate(page)).toBeEmpty();
+    await expect(page.locator("#useTaxEstimate")).toBeHidden();
+    await page.getByRole("button", { name: "Fine-tune" }).click();
+    await expect(page.locator("#taxRows")).toBeEmpty();
+    await expect(page.locator("#taxModalIntro")).toContainText("retirement age");
+    await expect(page.locator("#applyTax")).toBeDisabled();
+  });
+
   test("Fine-tune opens a modal with the breakdown and live inputs", async ({ page }) => {
     await spendingBox(page).fill("100000");
     await page.getByRole("button", { name: "Fine-tune" }).click();
@@ -1078,6 +1105,15 @@ test.describe("Social Security estimate", () => {
     const dialog = await open(page);
     await dialog.getByLabel("Typical yearly earnings").fill("60000");
     await expect(dialog.locator("#ssNote")).toContainText("at least 10 years");
+    await expect(dialog.getByRole("button", { name: "Use this benefit" })).toBeDisabled();
+  });
+
+  test("explains an invalid target age instead of showing nothing", async ({ page }) => {
+    await page.locator('input[name="mode"][value="target"]').check();
+    await page.locator("#targetAge").fill("");
+    const dialog = await open(page);
+    await dialog.getByLabel("Typical yearly earnings").fill("60000");
+    await expect(dialog.locator("#ssNote")).toContainText("target retirement age");
     await expect(dialog.getByRole("button", { name: "Use this benefit" })).toBeDisabled();
   });
 
@@ -1297,6 +1333,16 @@ test.describe("saves from before the early-withdrawal penalty", () => {
     await save("900,000");
     await page.reload();
     await expect(page.locator("#fire")).toHaveValue("900,000");
+  });
+
+  test("an old figure is compared as it was made, without today's accessible-savings field", async ({ page }) => {
+    // Saves from before that field existed priced the penalty on the whole shortfall.
+    const old50 = { ...need, retireAge: 50, bridgeReturn: undefined, earlyAccess: "penalty", accessible: 0, age: 30 };
+    const oldFire = Math.round(requiredBalance(old50)).toLocaleString("en-US");
+    const fresh = Math.round(requiredBalance({ ...need, retireAge: 50, earlyAccess: "penalty", accessible: 200_000, age: 30 })).toLocaleString("en-US");
+    expect(fresh).not.toBe(oldFire);
+    await page.goto(`${URL_PATH}?retirementAge=50&taxRate=10&earlyAccess=penalty&earlyAccessible=200000&fire=${encodeURIComponent(oldFire)}`);
+    await expect(page.locator("#fire")).toHaveValue(fresh);
   });
 
   test("a save that already has an early-access choice keeps its FIRE number", async ({ page }) => {
