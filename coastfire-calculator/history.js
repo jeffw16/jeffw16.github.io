@@ -10,7 +10,7 @@
 //     change in the index to match the calendar-year returns. (Oct 2025 has no CPI release, which
 //     December-to-December avoids.)
 // Rows are [year, stocks %, bonds %, inflation %] as published, rounded to two decimals.
-import { monthlyRate } from "./calc.js?v=5e3b71bd55";
+import { monthlyRate } from "./calc.js?v=70d3c3c911";
 
 const ROWS = [
   [1928, 43.81, 0.84, -1.16],
