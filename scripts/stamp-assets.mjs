@@ -2,9 +2,10 @@
 // any file in coastfire-calculator/:  npm run stamp
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { computeVersion, stampText } from "./assets.mjs";
 
-export const ASSET_DIR = new URL("../coastfire-calculator/", import.meta.url).pathname;
+export const ASSET_DIR = fileURLToPath(new URL("../coastfire-calculator/", import.meta.url));
 
 export function readAssets(dir = ASSET_DIR) {
   const files = {};
@@ -14,7 +15,7 @@ export function readAssets(dir = ASSET_DIR) {
   return files;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const files = readAssets();
   const version = computeVersion(files);
   for (const [name, text] of Object.entries(files)) {

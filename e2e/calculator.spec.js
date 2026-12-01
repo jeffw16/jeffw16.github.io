@@ -4,6 +4,7 @@ import {
 } from "../coastfire-calculator/calc.js";
 import { requiredBalance, requiredBalanceFn, earlyAccessNeed } from "../coastfire-calculator/retirement.js";
 import { formatAge } from "../coastfire-calculator/format.js";
+import { fileURLToPath } from "node:url";
 import { estimateRates } from "../coastfire-calculator/tax.js";
 
 // The default portfolio's real return (the S&P 500 preset).
@@ -278,7 +279,7 @@ for (const scheme of ["light", "dark"]) {
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.route("https://cdn.jsdelivr.net/npm/chart.js@4.4.1/**", async (route) =>
-      route.fulfill({ path: new URL("../node_modules/chart.js/dist/chart.umd.js", import.meta.url).pathname, contentType: "text/javascript" }));
+      route.fulfill({ path: fileURLToPath(new URL("../node_modules/chart.js/dist/chart.umd.js", import.meta.url)), contentType: "text/javascript" }));
     await page.goto(URL_PATH);
     await expect(page.locator("#cardFire .card-value")).toHaveText("$1,111,111");
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
