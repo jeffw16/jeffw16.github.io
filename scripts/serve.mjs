@@ -42,6 +42,7 @@ export function createStaticServer(root = ROOT) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const port = Number(process.env.PORT ?? 8765);
-  createStaticServer().listen(port, () => console.log(`Serving ${ROOT} on http://localhost:${port}/`));
+  // PORT=0 picks any free port; the line printed below says which.
+  const server = createStaticServer().listen(Number(process.env.PORT ?? 8765), () =>
+    console.log(`Serving ${ROOT} on http://localhost:${server.address().port}/`));
 }
